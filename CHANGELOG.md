@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [CalVer](https://calver.org/).
 
+## [UNRELEASED] - 2026-26-11
+### Fixed
+- MVT base layers are no longer drawn displaced when switching back to them from another base layer
+  after the map was panned or resized. The Leaflet/MapLibre binding only positioned its container the
+  first time the layer was added, so the map stayed misplaced until the next pan or zoom.
+
 ## [2026.11.2] - 2026-17-11
 ### CHANGE
 - Fix(init): warn instead of alerting on empty metadata.

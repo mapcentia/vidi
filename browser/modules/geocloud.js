@@ -2035,6 +2035,18 @@ geocloud = (function () {
             });
             l.id = conf.name;
             l.baseLayer = true;
+            // leaflet-maplibre-gl only sizes and positions its container the first time
+            // the layer is added. When the layer is added again (switching back from another
+            // base layer) after the map was panned or resized, the container keeps its old
+            // position and the map is drawn displaced until the next move. Sync it on every add.
+            l.on("add", function () {
+                try {
+                    l._resizeContainer();
+                    l._update();
+                } catch (e) {
+                    console.warn("Could not sync MapLibre layer with the map", e);
+                }
+            });
             lControl.addBaseLayer(l, conf.name);
             return [l];
         };
