@@ -114,6 +114,9 @@ let layerRelationIndex = null;
 // The text the tree is currently filtered by (the "Filter" input above the tree), if any
 let treeFilter = null;
 
+// The filter stored in the state is only fetched for the first build of the tree
+let storedTreeFilterIsApplied = false;
+
 // Groups are opened automatically under a filter, unless it leaves more layers than this to draw
 const FILTER_AUTO_OPEN_MAX_LAYERS = 100;
 // Vector layers the "rows without geometry" toast was shown for, since they were switched on
@@ -230,6 +233,7 @@ module.exports = {
             $(this).on('click', function (e) {
                 _self.create(false, [], true, "");
                 $('#layers-filter').val('');
+                backboneEvents.get().trigger(`${MODULE_NAME}:filterChange`);
             })
         });
         $(document).arrive('#layers-filter', function (e, data) {
@@ -251,6 +255,7 @@ module.exports = {
                         filterBusy.hide();
                         filterReset.show();
                         _self.create(false, [], true, e.target.value);
+                        backboneEvents.get().trigger(`${MODULE_NAME}:filterChange`);
 
                     }
                 }
@@ -324,6 +329,7 @@ module.exports = {
         state.listen(MODULE_NAME, `opacityChange`);
         state.listen(MODULE_NAME, `dynamicLoadLayersChange`);
         state.listen(MODULE_NAME, `settleForcedState`);
+        state.listen(MODULE_NAME, `filterChange`);
     },
 
     setRecreateStores: (b) => {
@@ -832,7 +838,8 @@ module.exports = {
             dynamicLoad: moduleState.dynamicLoad,
             editorFilters: moduleState.editorFilters,
             editorFiltersActive: moduleState.editorFiltersActive,
-            vectorStyles: moduleState.vectorStyles
+            vectorStyles: moduleState.vectorStyles,
+            treeFilter: treeFilter ? treeFilter : ""
         };
     },
 
@@ -941,6 +948,13 @@ module.exports = {
 
         queueStatistsics.setLastStatistics(false);
         layerRelationIndex = null;
+
+        // A text typed in the filter input rebuilds the tree without switching any layers
+        const isFilterRebuild = filter !== null && !forcedState;
+        if (filter === null) {
+            // No filter is given: a forced state brings its own, otherwise the current one is kept
+            filter = forcedState ? (typeof forcedState.treeFilter === `string` ? forcedState.treeFilter : "") : treeFilter;
+        }
         treeFilter = filter;
 
         /**
@@ -1139,9 +1153,19 @@ module.exports = {
 
                     // Emptying the tree
                     $("#layers").empty();
-                    _self.applyStoredSettings(ignoredInitialStateKeys).then(({order, offlineModeSettings}) => {
+                    _self.applyStoredSettings(ignoredInitialStateKeys).then(({order, offlineModeSettings, storedTreeFilter}) => {
 
                         try {
+                            // The first build of the tree restores the filter from the stored state
+                            if (!storedTreeFilterIsApplied) {
+                                storedTreeFilterIsApplied = true;
+                                if (!isFilterRebuild && !forcedState && storedTreeFilter) {
+                                    filter = treeFilter = storedTreeFilter;
+                                }
+                            }
+                            if (!isFilterRebuild) {
+                                $(`#layers-filter`).val(filter ? filter : "");
+                            }
 
                             if (order && layerSortingInstance.validateOrderObject(order) === false) {
                                 console.error(`Invalid order object`, order);
@@ -1375,7 +1399,7 @@ module.exports = {
                                         // When the tree is only filtered there are no layers to switch on,
                                         // so there is nothing to wait for. Waiting made each new filter
                                         // text queue up behind the build of the previous one.
-                                    }, (filter !== null && !forcedState) ? 0 : 1000);
+                                    }, isFilterRebuild ? 0 : 1000);
                                 });
                             }
 
@@ -1456,7 +1480,9 @@ module.exports = {
                 applySetting(`dynamicLoad`, {});
                 applySetting(`vectorStyles`, {});
 
-                resolve({order, offlineModeSettings});
+                let storedTreeFilter = ((initialState && typeof initialState.treeFilter === `string`) ? initialState.treeFilter : "");
+
+                resolve({order, offlineModeSettings, storedTreeFilter});
             });
         });
 
@@ -4421,14 +4447,26 @@ module.exports = {
         return latestFullTreeStructure;
     },
 
+    /**
+     * Returns the text the tree is filtered by, or null if it isn't filtered
+     *
+     * @returns {String|null}
+     */
+    getTreeFilter: () => {
+        return treeFilter ? treeFilter : null;
+    },
+
     toggleGroupCheckBoxes: (layerGroup, layerSubGroup) => {
         const metaDataKeys = meta.getMetaDataKeys();
         let activeLayersInSubGroups = 0;
         let layersInSubGroups = 0;
-        const metaData = meta.getMetaData();
-        const layersInGroup = metaData.data.filter(e => e.layergroup === layerGroup).length;
+        // When the tree is filtered, the check boxes and counters follow the layers shown
+        const metaData = meta.getMetaData(treeFilter);
+        const keysInGroup = metaData.data.filter(e => e.layergroup === layerGroup).map(e => e.f_table_schema + "." + e.f_table_name);
+        const layersInGroup = keysInGroup.length;
         const activeLayers = _self.getActiveLayers().filter(e => {
-            return metaDataKeys[layerTreeUtils.stripPrefix(e)]?.layergroup === layerGroup
+            const key = layerTreeUtils.stripPrefix(e);
+            return metaDataKeys[key]?.layergroup === layerGroup && (!treeFilter || keysInGroup.includes(key));
         });
         const activeLayersInGroup = activeLayers.length;
         if (layerSubGroup) {
@@ -4455,7 +4493,16 @@ module.exports = {
             }
         }
 
+        // A group without layers passing the filter isn't in the tree, so there is nothing to wait for
+        if (layersInGroup === 0) {
+            return;
+        }
+        const filterWhenCalled = treeFilter;
         const poll = () => {
+            // The numbers are outdated if the filter was changed while waiting for the group to be drawn
+            if (treeFilter !== filterWhenCalled) {
+                return;
+            }
             // Top group
             const el = document.querySelector(`[data-gc2-group-name="${layerGroup}"]`);
             if (el) {
@@ -4463,14 +4510,7 @@ module.exports = {
                 //el.checked = activeLayersInGroup > 0 && activeLayersInGroup === layersInGroup;
                 el.checked = activeLayersInGroup > 0;
                 let base64GroupName = Base64.encode(layerGroup).replace(/=/g, "");
-                if (treeFilter) {
-                    // The tree is filtered: count the layers shown, not all layers of the group
-                    const shownKeys = meta.getMetaData(treeFilter).data.filter(e => e.layergroup === layerGroup).map(e => e.f_table_schema + "." + e.f_table_name);
-                    const shownActive = activeLayers.filter(e => shownKeys.includes(layerTreeUtils.stripPrefix(e))).length;
-                    layerTreeUtils.setupLayerNumberIndicator(base64GroupName, shownActive, shownKeys.length);
-                } else {
-                    layerTreeUtils.setupLayerNumberIndicator(base64GroupName, activeLayersInGroup, layersInGroup);
-                }
+                layerTreeUtils.setupLayerNumberIndicator(base64GroupName, activeLayersInGroup, layersInGroup);
             } else {
                 setTimeout(poll, 30);
             }

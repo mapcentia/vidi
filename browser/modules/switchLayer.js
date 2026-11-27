@@ -642,18 +642,8 @@ module.exports = module.exports = {
             }
         }
 
-        let controlElement = $('input[data-gc2-id="' + layerTreeUtils.stripPrefix(layerName) + '"].js-show-layer-control');
-        if (controlElement.length === 1) {
-            let siblings = $(controlElement).parents(".accordion-body").find("input.js-show-layer-control"), c = 0;
-
-            $.each(siblings, function (i, v) {
-                if (v.checked) {
-                    c = c + 1;
-                }
-            });
-
-            $(controlElement).parents(".panel-layertree").find(".layer-count span:eq(0)").html(c);
-        }
+        // The counter of the group is set by layerTree.toggleGroupCheckBoxes() from the state of the
+        // layers. It must not be counted from the check boxes, as only rows of opened (sub)groups are drawn.
 
         pushState.init();
         if (!doNotLegend && (window.vidiConfig.removeDisabledLayersFromLegend ? true : enable)) {

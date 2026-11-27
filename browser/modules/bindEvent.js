@@ -151,17 +151,24 @@ module.exports = {
                 let prefix;
                 let isChecked = $(e.target).prop(`checked`);
                 let groupName = $(this).data(`gc2-group-name`);
-                meta.getMetaData().data.filter((e) => {
+                // Under a tree filter only the layers shown are switched
+                // The legend is drawn once, when all layers are switched, instead of once for each layer
+                const switched = [];
+                meta.getMetaData(layerTree.getTreeFilter()).data.filter((e) => {
                     if (e.layergroup === groupName) {
                         let parsedMeta = layerTree.parseLayerMeta(e);
                         prefix = parsedMeta?.default_layer_type && parsedMeta.default_layer_type !== 't' ? parsedMeta.default_layer_type + ':' : '';
-                        setTimeout(() => {
-                            switchLayer.init(prefix + e.f_table_schema + "." + e.f_table_name, isChecked, true, false);
-                            legend.init();
-                        }, 1)
+                        const layerName = prefix + e.f_table_schema + "." + e.f_table_name;
+                        switched.push(new Promise(resolve => {
+                            setTimeout(() => {
+                                Promise.resolve(switchLayer.init(layerName, isChecked, true, false)).catch(() => {
+                                }).then(resolve);
+                            }, 1)
+                        }));
                         return true;
                     }
                 })
+                Promise.all(switched).then(() => legend.init());
                 e.stopPropagation();
                 backboneEvents.get().trigger(`layerTree:activeLayersChange`);
             });
@@ -174,13 +181,16 @@ module.exports = {
                 let subGroupName = $(this).data(`gc2-subgroup-name`);
                 let subGroupLevel = $(this).data(`gc2-subgroup-level`);
                 let layerGroup = $(this).closest('.card-body').data('gc2-group-id');
-                meta.getMetaData().data.forEach(e => {
+                const switched = [];
+                meta.getMetaData(layerTree.getTreeFilter()).data.forEach(e => {
                     let parsedMeta = layerTree.parseLayerMeta(e);
                     if (parsedMeta?.vidi_sub_group?.split("|")[subGroupLevel] === subGroupName && e.layergroup === layerGroup) {
                         prefix = parsedMeta?.default_layer_type && parsedMeta.default_layer_type !== 't' ? parsedMeta.default_layer_type + ':' : '';
-                        switchLayer.init(prefix + e.f_table_schema + "." + e.f_table_name, isChecked, false);
+                        switched.push(Promise.resolve(switchLayer.init(prefix + e.f_table_schema + "." + e.f_table_name, isChecked, true)).catch(() => {
+                        }));
                     }
                 })
+                Promise.all(switched).then(() => legend.init());
                 e.stopPropagation();
                 backboneEvents.get().trigger(`layerTree:activeLayersChange`);
             });

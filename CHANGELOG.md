@@ -18,8 +18,15 @@ and this project adheres to [CalVer](https://calver.org/).
 - Groups and subgroups in the layer tree are opened automatically while the tree is filtered, so the
   hits are shown without opening each group by hand. Groups stay closed if the filter leaves more
   than 100 layers.
+- The check boxes of groups and subgroups follow the filter of the layer tree: their state reflects
+  the layers shown, and clicking one only switches the layers shown on or off.
+- Switching a whole group or subgroup on or off with its check box requests the legend once instead
+  of once for each layer in the group.
 
 ### Added
+- The text in the filter above the layer tree is stored in the state (`treeFilter` in the state of
+  `layerTree`), so it is restored when the page is reloaded and is part of state snapshots. A rebuild
+  of the tree no longer drops the filter while the text stays in the input.
 - When a vector layer with rows without geometry is switched on, a toast tells that some rows are not
   shown in the map and that they can be seen in the table of the layer. It is shown once each time the
   layer is switched on, and not if a table of the layer is already open.
@@ -29,6 +36,8 @@ and this project adheres to [CalVer](https://calver.org/).
   without the header, so the whole file was downloaded (and cached) instead of the requested byte range.
 
 ### Fixed
+- The counter of a group in the layer tree was wrong after switching layers on, if the group was open
+  and had layers in subgroups that were not opened yet. Only the layers drawn in the tree were counted.
 - When the layer tree is filtered, the counter of a group keeps showing the number of layers shown.
   Before, it jumped back to the count of all layers in the group after a second, and when a layer was
   switched on or off.
