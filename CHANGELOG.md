@@ -13,6 +13,8 @@ and this project adheres to [CalVer](https://calver.org/).
 - Opening a group with many layers in the layer tree is about twice as fast. All metadata was deep
   copied once for each layer drawn (to find related layers), and hiding the tools of each layer went
   through jQuery's animation machinery.
+- The filter above the layer tree shows its result about 200 ms after the typing stops. Before, each
+  new text had to wait about a second for the tree build of the previous one to finish.
 
 ### Added
 - When a vector layer with rows without geometry is switched on, a toast tells that some rows are not
@@ -24,6 +26,9 @@ and this project adheres to [CalVer](https://calver.org/).
   without the header, so the whole file was downloaded (and cached) instead of the requested byte range.
 
 ### Fixed
+- When the layer tree is filtered, the counter of a group keeps showing the number of layers shown.
+  Before, it jumped back to the count of all layers in the group after a second, and when a layer was
+  switched on or off.
 - The "Fit bounds to filter" button of a layer is disabled when the layer has no active filter. Before
   it was a matter of timing if it was.
 - MVT base layers are no longer drawn displaced when switching back to them from another base layer

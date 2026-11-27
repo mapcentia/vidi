@@ -111,6 +111,8 @@ let initialFilterIsApplied = false;
 // Titles of related layers (via "referenced_by" in layer meta), built once per tree build.
 // See getLayerRelationIndex()
 let layerRelationIndex = null;
+// The text the tree is currently filtered by (the "Filter" input above the tree), if any
+let treeFilter = null;
 // Vector layers the "rows without geometry" toast was shown for, since they were switched on
 let notifiedNoGeometry = new Set();
 
@@ -231,6 +233,8 @@ module.exports = {
             const filterBusy = $('#layers-filter-busy');
             const filterReset = $('#layers-filter-reset i');
             let timeOut;
+            // The tree is built again for each new filter text, so wait for a pause in the typing
+            const FILTER_DEBOUNCE_MS = 200;
             $(this).on('input', function (e) {
                 clearTimeout(timeOut)
                 const c = () => {
@@ -247,7 +251,7 @@ module.exports = {
 
                     }
                 }
-                c();
+                timeOut = setTimeout(c, FILTER_DEBOUNCE_MS);
             })
         });
         $("#layers").before(`
@@ -934,6 +938,7 @@ module.exports = {
 
         queueStatistsics.setLastStatistics(false);
         layerRelationIndex = null;
+        treeFilter = filter;
 
         /**
          * Opacity settings needs to be applied when layer is loaded. As layer loading takes some
@@ -1359,7 +1364,10 @@ module.exports = {
                                             // Browser doesn't support service workers
                                             turnOnActiveLayersAndFinishBuilding().then(resolve);
                                         }
-                                    }, 1000);
+                                        // When the tree is only filtered there are no layers to switch on,
+                                        // so there is nothing to wait for. Waiting made each new filter
+                                        // text queue up behind the build of the previous one.
+                                    }, (filter !== null && !forcedState) ? 0 : 1000);
                                 });
                             }
 
@@ -4417,7 +4425,14 @@ module.exports = {
                 //el.checked = activeLayersInGroup > 0 && activeLayersInGroup === layersInGroup;
                 el.checked = activeLayersInGroup > 0;
                 let base64GroupName = Base64.encode(layerGroup).replace(/=/g, "");
-                layerTreeUtils.setupLayerNumberIndicator(base64GroupName, activeLayersInGroup, layersInGroup);
+                if (treeFilter) {
+                    // The tree is filtered: count the layers shown, not all layers of the group
+                    const shownKeys = meta.getMetaData(treeFilter).data.filter(e => e.layergroup === layerGroup).map(e => e.f_table_schema + "." + e.f_table_name);
+                    const shownActive = activeLayers.filter(e => shownKeys.includes(layerTreeUtils.stripPrefix(e))).length;
+                    layerTreeUtils.setupLayerNumberIndicator(base64GroupName, shownActive, shownKeys.length);
+                } else {
+                    layerTreeUtils.setupLayerNumberIndicator(base64GroupName, activeLayersInGroup, layersInGroup);
+                }
             } else {
                 setTimeout(poll, 30);
             }
