@@ -15,6 +15,9 @@ and this project adheres to [CalVer](https://calver.org/).
   through jQuery's animation machinery.
 - The filter above the layer tree shows its result about 200 ms after the typing stops. Before, each
   new text had to wait about a second for the tree build of the previous one to finish.
+- Groups and subgroups in the layer tree are opened automatically while the tree is filtered, so the
+  hits are shown without opening each group by hand. Groups stay closed if the filter leaves more
+  than 100 layers.
 
 ### Added
 - When a vector layer with rows without geometry is switched on, a toast tells that some rows are not

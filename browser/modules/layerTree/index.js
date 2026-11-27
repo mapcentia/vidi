@@ -113,6 +113,9 @@ let initialFilterIsApplied = false;
 let layerRelationIndex = null;
 // The text the tree is currently filtered by (the "Filter" input above the tree), if any
 let treeFilter = null;
+
+// Groups are opened automatically under a filter, unless it leaves more layers than this to draw
+const FILTER_AUTO_OPEN_MAX_LAYERS = 100;
 // Vector layers the "rows without geometry" toast was shown for, since they were switched on
 let notifiedNoGeometry = new Set();
 
@@ -1262,6 +1265,11 @@ module.exports = {
                                             children: sortedLayers
                                         });
                                     }
+                                }
+
+                                // Show the hits right away when the tree is filtered
+                                if (filter && metaData.data.length <= FILTER_AUTO_OPEN_MAX_LAYERS) {
+                                    _self.openAllGroups();
                                 }
 
                                 _self._setupToggleOfflineModeControlsForLayers().then(() => {
@@ -2831,6 +2839,36 @@ module.exports = {
      *
      * @returns {void}
      */
+    /**
+     * Opens all groups and subgroups of the tree without animation.
+     * The rows of a group are drawn the first time it is opened.
+     */
+    openAllGroups: () => {
+        $(`#layers .js-toggle-layer-panel`).each((index, element) => {
+            const collapseEl = document.querySelector(element.getAttribute(`href`));
+            if (!collapseEl || collapseEl.classList.contains(`show`)) {
+                return;
+            }
+            // Runs the handlers drawing the rows, but not the Bootstrap collapse animation
+            $(element).triggerHandler(`click`);
+            collapseEl.classList.add(`show`);
+            element.classList.remove(`collapsed`);
+            element.setAttribute(`aria-expanded`, `true`);
+        });
+        // Opening a subgroup draws its nested subgroups, so repeat until no new ones show up
+        const handled = new Set();
+        let pending;
+        while ((pending = $(`#layers .js-subgroup-toggle-button`).toArray().filter(e => !handled.has(e))).length > 0) {
+            pending.forEach(element => {
+                handled.add(element);
+                const children = $(element).closest(`[data-gc2-subgroup-id]`).find(`.js-subgroup-children`).first();
+                if (children.css(`display`) === `none`) {
+                    $(element).trigger(`click`);
+                }
+            });
+        }
+    },
+
     createGroupRecord: (groupName, order, forcedState, precheckedLayers, filter) => {
         let isVirtualGroup = false;
         if (groupName === __(`Virtual layers`)) {
