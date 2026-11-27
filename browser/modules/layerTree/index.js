@@ -108,6 +108,9 @@ window.moduleState = moduleState;
 let infoOffCanvas;
 let bindEvent;
 let initialFilterIsApplied = false;
+// Titles of related layers (via "referenced_by" in layer meta), built once per tree build.
+// See getLayerRelationIndex()
+let layerRelationIndex = null;
 // Vector layers the "rows without geometry" toast was shown for, since they were switched on
 let notifiedNoGeometry = new Set();
 
@@ -524,33 +527,35 @@ module.exports = {
                 setTimeout(() => {
                     let parsedMeta = meta.parseLayerMeta(layerKey);
 
+                    // hide() and not hide(0): with a duration, even 0, jQuery runs its animation
+                    // machinery for each element, which is costly when a big group of layers is drawn.
                     const hideFilters = () => {
-                        $(container).find('.js-layer-settings-filters').hide(0);
+                        $(container).find('.js-layer-settings-filters').hide();
                     };
 
                     const hideOpacity = () => {
-                        $(container).find(`.js-toggle-opacity`).hide(0);
-                        $(container).find('.js-layer-settings-opacity').hide(0);
+                        $(container).find(`.js-toggle-opacity`).hide();
+                        $(container).find('.js-layer-settings-opacity').hide();
                     };
 
                     const hideLabels = () => {
-                        $(container).find(`.js-toggle-labels`).hide(0);
-                        $(container).find('.js-layer-settings-labels').hide(0);
+                        $(container).find(`.js-toggle-labels`).hide();
+                        $(container).find('.js-layer-settings-labels').hide();
                     };
 
                     const hideLoadStrategy = () => {
-                        $(container).find(`.js-toggle-load-strategy`).hide(0);
-                        $(container).find('.js-layer-settings-load-strategy').hide(0);
+                        $(container).find(`.js-toggle-load-strategy`).hide();
+                        $(container).find('.js-layer-settings-load-strategy').hide();
                     };
 
                     const hideTableView = () => {
-                        $(container).find(`.js-toggle-table`).hide(0);
-                        $(container).find('.js-layer-settings-table').hide(0);
+                        $(container).find(`.js-toggle-table`).hide();
+                        $(container).find('.js-layer-settings-table').hide();
                     };
 
                     const hideStyleFn = () => {
-                        $(container).find(`.js-toggle-style`).hide(0);
-                        $(container).find('.js-layer-settings-style').hide(0);
+                        $(container).find(`.js-toggle-style`).hide();
+                        $(container).find('.js-layer-settings-style').hide();
                     };
 
                     const hideOfflineMode = () => {
@@ -558,8 +563,8 @@ module.exports = {
                     };
 
                     const hideSearch = () => {
-                        $(container).find(`.js-toggle-search`).hide(0);
-                        $(container).find('.js-layer-settings-search').hide(0);
+                        $(container).find(`.js-toggle-search`).hide();
+                        $(container).find('.js-layer-settings-search').hide();
                     };
 
                     const hideAddFeature = () => {
@@ -570,8 +575,8 @@ module.exports = {
                         $(container).find('.collapse').collapse('hide');
                     };
                     const hideDownload = () => {
-                        $(container).find(`.js-toggle-download`).hide(0);
-                        $(container).find('.js-layer-settings-download').hide(0);
+                        $(container).find(`.js-toggle-download`).hide();
+                        $(container).find('.js-layer-settings-download').hide();
                     };
 
                     const deactivateAll = () => {
@@ -928,6 +933,7 @@ module.exports = {
         if (LOG) console.log(`${MODULE_NAME}: create`, moduleState.isBeingBuilt, forcedState);
 
         queueStatistsics.setLastStatistics(false);
+        layerRelationIndex = null;
 
         /**
          * Opacity settings needs to be applied when layer is loaded. As layer loading takes some
@@ -3347,17 +3353,14 @@ module.exports = {
                         displayInfo = (parsedMeta.meta_desc || layer.f_table_abstract) ? `inline` : `none`;
                     }
 
+                    const relationIndex = _self.getLayerRelationIndex();
                     if (`referenced_by` in parsedMeta) {
                         try {
                             let m = parsedMeta.referenced_by;
                             let referencedBy = m && m !== "" ? JSON.parse(parsedMeta.referenced_by) : null;
                             if (referencedBy) {
                                 referencedBy.forEach(ref => {
-                                    meta.getMetaDataLatestLoaded().data.forEach(e => {
-                                        if (ref.rel === e.f_table_schema + "." + e.f_table_name) {
-                                            childLayerKeys.push(e.f_table_title || e.f_table_schema + "." + e.f_table_name)
-                                        }
-                                    })
+                                    childLayerKeys.push(...(relationIndex.titlesByKey[ref.rel] || []));
                                 })
                             }
                         } catch (err) {
@@ -3365,21 +3368,7 @@ module.exports = {
                         }
                     }
 
-                    meta.getMetaDataLatestLoaded().data.forEach(e => {
-                        try {
-                            let m = JSON.parse(e?.meta)?.referenced_by;
-                            let referencedBy = m && m !== "" ? JSON.parse(m) : null;
-                            if (referencedBy) {
-                                referencedBy.forEach(ref => {
-                                    if (ref.rel === layerKey) {
-                                        parentLayerKeys.push(e.f_table_title || e.f_table_schema + "." + e.f_table_name)
-                                    }
-                                })
-                            }
-                        } catch (err) {
-                            console.error("Invalid JSON in referenced_by for layer key: " + e.f_table_schema + "." + e.f_table_name);
-                        }
-                    })
+                    parentLayerKeys = (relationIndex.parentTitlesByKey[layerKey] || []).slice();
                 }
             }
             if (!singleTypeLayer) {
@@ -3496,6 +3485,39 @@ module.exports = {
                 })
             }, 100)
         }
+    },
+
+    /**
+     * Returns the titles of all layers by layer key, and the titles of the parent layers
+     * (the layers whose "referenced_by" points at a layer) by layer key.
+     *
+     * Built from one copy of the latest loaded metadata and kept until the tree is built
+     * again. Looking this up per layer record meant a deep copy of all metadata, and a
+     * JSON parse of the meta of every layer, for each record drawn.
+     *
+     * @returns {{titlesByKey: Object, parentTitlesByKey: Object}}
+     */
+    getLayerRelationIndex: () => {
+        if (layerRelationIndex) return layerRelationIndex;
+        const titlesByKey = {}, parentTitlesByKey = {};
+        (meta.getMetaDataLatestLoaded()?.data || []).forEach(e => {
+            const key = e.f_table_schema + "." + e.f_table_name;
+            const title = e.f_table_title || key;
+            (titlesByKey[key] = titlesByKey[key] || []).push(title);
+            try {
+                let m = JSON.parse(e?.meta)?.referenced_by;
+                let referencedBy = m && m !== "" ? JSON.parse(m) : null;
+                if (referencedBy) {
+                    referencedBy.forEach(ref => {
+                        (parentTitlesByKey[ref.rel] = parentTitlesByKey[ref.rel] || []).push(title);
+                    })
+                }
+            } catch (err) {
+                console.error("Invalid JSON in referenced_by for layer key: " + key);
+            }
+        });
+        layerRelationIndex = {titlesByKey, parentTitlesByKey};
+        return layerRelationIndex;
     },
 
     /**
@@ -3696,6 +3718,10 @@ module.exports = {
                                 <LayerFilter
                                     ref={instance => {
                                         filterComp[layerKey] = instance
+                                        // The component is drawn after the layer state was set up, so the
+                                        // filter dependent controls in it (like "Fit bounds to filter") have
+                                        // to be synced when it is in place, and not by chance of timing.
+                                        if (instance) _self.activeFiltersChange(layerKey);
                                     }}
                                     layer={layer}
                                     layerMeta={meta.parseLayerMeta(layerKey)}

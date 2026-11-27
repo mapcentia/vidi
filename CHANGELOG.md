@@ -10,6 +10,9 @@ and this project adheres to [CalVer](https://calver.org/).
 - MapLibre GL JS is upgraded from 5.24 to 6.19. Version 6 ships as ES modules only, so the build now
   bundles it into `libs.min.js` as the global `maplibregl` and copies its worker to
   `public/js/build/maplibre-gl-worker.mjs`, which must be served next to `libs.min.js`.
+- Opening a group with many layers in the layer tree is about twice as fast. All metadata was deep
+  copied once for each layer drawn (to find related layers), and hiding the tools of each layer went
+  through jQuery's animation machinery.
 
 ### Added
 - When a vector layer with rows without geometry is switched on, a toast tells that some rows are not
@@ -21,6 +24,8 @@ and this project adheres to [CalVer](https://calver.org/).
   without the header, so the whole file was downloaded (and cached) instead of the requested byte range.
 
 ### Fixed
+- The "Fit bounds to filter" button of a layer is disabled when the layer has no active filter. Before
+  it was a matter of timing if it was.
 - MVT base layers are no longer drawn displaced when switching back to them from another base layer
   after the map was panned or resized. The Leaflet/MapLibre binding only positioned its container the
   first time the layer was added, so the map stayed misplaced until the next pan or zoom.
