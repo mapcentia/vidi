@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [CalVer](https://calver.org/).
 
 ## [UNRELEASED] - 2026-26-11
+### Changed
+- MapLibre GL JS is upgraded from 5.24 to 6.19. Version 6 ships as ES modules only, so the build now
+  bundles it into `libs.min.js` as the global `maplibregl` and copies its worker to
+  `public/js/build/maplibre-gl-worker.mjs`, which must be served next to `libs.min.js`.
+
+### Added
+- MVT base layers can use PMTiles archives: a source in the MapLibre style can have
+  `"url": "pmtiles://https://..."`. The `pmtiles` library is bundled and registered as a MapLibre protocol.
+- The service worker lets requests with a `Range` header pass untouched. It used to re-create them
+  without the header, so the whole file was downloaded (and cached) instead of the requested byte range.
+
 ### Fixed
 - MVT base layers are no longer drawn displaced when switching back to them from another base layer
   after the map was panned or resized. The Leaflet/MapLibre binding only positioned its container the

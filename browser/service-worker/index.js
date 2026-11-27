@@ -950,6 +950,13 @@ self.addEventListener('fetch', (event) => {
         }
     });
 
+    // Range requests (e.g. PMTiles archives read in byte ranges) must reach the network
+    // untouched. Below the request is re-created from the URL only, which drops the Range
+    // header, so the whole file would be downloaded and cached instead of the requested part.
+    if (event.request.headers.has('range')) {
+        requestShouldBeBypassed = true;
+    }
+
     if (requestShouldBeBypassed) {
         if (LOG_FETCH_EVENTS) console.log(`Service worker: bypassing the ${event.request.url} request`);
         //return fetch(event.request);

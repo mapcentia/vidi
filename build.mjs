@@ -150,6 +150,31 @@ async function buildLibs() {
     fs.writeFileSync('public/js/build/all.min.js', allMin.code);
     fs.writeFileSync('public/js/build/all.min.js.map', allMin.map);
 
+    // MapLibre GL JS 6+ ships as ES modules only, with the worker in a file of its own.
+    // The other libs (and the Leaflet binding) expect the classic global `maplibregl`, so
+    // the main module is bundled to an IIFE that sets it. The worker is copied next to
+    // libs.min.js and its URL is set explicitly, because an IIFE has no import.meta.url
+    // for MapLibre to resolve the worker from.
+    const MAPLIBRE = 'node_modules/maplibre-gl/dist/maplibre-gl.mjs';
+    const maplibreVersion = JSON.parse(fs.readFileSync('node_modules/maplibre-gl/package.json', 'utf8')).version;
+    const maplibreBundle = await esbuild.build({
+        entryPoints: [MAPLIBRE],
+        bundle: true,
+        format: 'iife',
+        globalName: 'maplibregl',
+        define: {'import.meta.url': '""'},
+        write: false,
+        logLevel: 'warning',
+    });
+    const maplibreJs = maplibreBundle.outputFiles[0].text +
+        `;maplibregl.setWorkerUrl(new URL("maplibre-gl-worker.mjs?v=${maplibreVersion}", document.currentScript ? document.currentScript.src : location.origin + "/js/build/").href);`;
+    fs.copyFileSync('node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs', 'public/js/build/maplibre-gl-worker.mjs');
+
+    // Lets MapLibre styles use sources with "url": "pmtiles://https://..." (a single-file
+    // tile archive read with HTTP range requests). MapLibre has no built-in support for it.
+    const PMTILES_PROTOCOL = 'pmtiles-protocol';
+    const pmtilesProtocolJs = 'maplibregl.addProtocol("pmtiles", new pmtiles.Protocol().tile);';
+
     const libFiles = [
         'public/js/lib/localforage/localforage.js',
         'public/js/lib/leaflet-history/leaflet-history.js',
@@ -181,14 +206,16 @@ async function buildLibs() {
         'public/js/lib/typeahead.js/typeahead.jquery.js',
         'node_modules/bootstrap/dist/js/bootstrap.bundle.js',
         'node_modules/leaflet.glify/dist/glify-browser.js',
-        'node_modules/maplibre-gl/dist/maplibre-gl.js',
+        MAPLIBRE,
+        'node_modules/pmtiles/dist/pmtiles.js',
+        PMTILES_PROTOCOL,
         'node_modules/@maplibre/maplibre-gl-leaflet/leaflet-maplibre-gl.js',
         'node_modules/bootstrap-table/dist/bootstrap-table.js',
         'node_modules/bootstrap-table/dist/bootstrap-table-locale-all.js',
         'node_modules/bootstrap-table/dist/extensions/export/bootstrap-table-export.js',
         'public/js/lib/tableExport.jquery.plugin/tableExport.js',
     ];
-    const libJs = libFiles.map(f => fs.readFileSync(f, 'utf8')).join(';\n');
+    const libJs = libFiles.map(f => f === MAPLIBRE ? maplibreJs : f === PMTILES_PROTOCOL ? pmtilesProtocolJs : fs.readFileSync(f, 'utf8')).join(';\n');
     const libMin = await esbuild.transform(libJs, {minify: true, target: 'es2020'});
     fs.writeFileSync('public/js/build/libs.min.js', libMin.code);
 
