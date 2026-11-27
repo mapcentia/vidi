@@ -499,7 +499,8 @@ module.exports = {
         "Signed in as": "Logget ind som",
         "Not signed in": "Ikke logget ind",
         "Sign out": "Log ud",
-        "No geometry": "Ingen geometri"
+        "No geometry": "Ingen geometri",
+        "The layer has rows without geometry, which are not shown in the map. Open the table of the layer to see them.": "Laget har rækker uden geometri, som ikke vises i kortet. Tænd lagets tabel for at se dem."
 
     }
 };

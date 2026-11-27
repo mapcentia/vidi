@@ -12,6 +12,9 @@ and this project adheres to [CalVer](https://calver.org/).
   `public/js/build/maplibre-gl-worker.mjs`, which must be served next to `libs.min.js`.
 
 ### Added
+- When a vector layer with rows without geometry is switched on, a toast tells that some rows are not
+  shown in the map and that they can be seen in the table of the layer. It is shown once each time the
+  layer is switched on, and not if a table of the layer is already open.
 - MVT base layers can use PMTiles archives: a source in the MapLibre style can have
   `"url": "pmtiles://https://..."`. The `pmtiles` library is bundled and registered as a MapLibre protocol.
 - The service worker lets requests with a `Range` header pass untouched. It used to re-create them

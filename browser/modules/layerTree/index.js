@@ -108,6 +108,8 @@ window.moduleState = moduleState;
 let infoOffCanvas;
 let bindEvent;
 let initialFilterIsApplied = false;
+// Vector layers the "rows without geometry" toast was shown for, since they were switched on
+let notifiedNoGeometry = new Set();
 
 /**
  *
@@ -497,6 +499,11 @@ module.exports = {
     setLayerState: (desiredSetupType, layerKey, ignoreErrors = true, layerIsEnabled = false, forced = false, isVirtual = false, virtualContainer = false) => {
         layerKey = layerTreeUtils.stripPrefix(layerKey);
         let layerMeta = meta.getMetaByKey(layerKey);
+
+        // A layer that is switched off gets the "rows without geometry" toast again when switched on
+        if (!layerIsEnabled) {
+            notifiedNoGeometry.delete(LAYER.VECTOR + ':' + layerKey);
+        }
 
         let container = $(`[data-gc2-layer-key="${layerKey}.${layerMeta.f_geometry_column}"]`);
         if ($(container).length === 0 && virtualContainer) {
@@ -1796,6 +1803,7 @@ module.exports = {
                         return
                     }
                     sqlQuery.prepareDataForTableView(LAYER.VECTOR + ':' + layerKey, l.geoJSON.features);
+                    _self.notifyAboutRowsWithoutGeometry(layerKey, l.geoJSON.features);
                 },
                 transformResponse: (response, id) => {
                     return apiBridgeInstance.transformResponseHandler(response, id);
@@ -2066,6 +2074,31 @@ module.exports = {
                 }
             },
             error: layerTreeUtils.storeErrorHandler
+        });
+    },
+
+    /**
+     * Shows a toast when a vector layer has rows without geometry. Such rows can't be drawn
+     * in the map, but are listed in the table of the layer. The toast is shown once each time
+     * the layer is switched on, and not when a table of the layer is already open.
+     *
+     * @param {String} layerKey Layer key
+     * @param {Array}  features Loaded GeoJSON features
+     *
+     * @return {void}
+     */
+    notifyAboutRowsWithoutGeometry: (layerKey, features) => {
+        const trackingLayerKey = LAYER.VECTOR + ':' + layerKey;
+        if (notifiedNoGeometry.has(trackingLayerKey)) return;
+        if (!Array.isArray(features) || !features.some(f => !f.geometry)) return;
+        notifiedNoGeometry.add(trackingLayerKey);
+        const treeTable = document.getElementById('table_view-' + layerKey.replace(".", "_"));
+        const sideTable = document.querySelector(`[data-vidi-vector-table-id="${trackingLayerKey}"]`);
+        if (sideTable || (treeTable && treeTable.offsetParent !== null)) return;
+        const title = meta.getMetaByKey(layerKey, false)?.f_table_title || layerKey;
+        utils.showInfoToast(`<b>${title}</b>: ${__("The layer has rows without geometry, which are not shown in the map. Open the table of the layer to see them.")}`, {
+            delay: 8000,
+            autohide: true
         });
     },
 

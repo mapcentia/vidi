@@ -500,6 +500,7 @@ module.exports = {
         "Signed in as": "Signed in as",
         "Not signed in": "Not signed in",
         "Sign out": "Sign out",
-        "No geometry": "No geometry"
+        "No geometry": "No geometry",
+        "The layer has rows without geometry, which are not shown in the map. Open the table of the layer to see them.": "The layer has rows without geometry, which are not shown in the map. Open the table of the layer to see them."
     }
 };
