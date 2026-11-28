@@ -375,15 +375,16 @@ module.exports = module.exports = {
 
             try {
                 layers.incrementCountLoading(webGLLayerId);
-                layerTree.setSelectorValue(name, LAYER.WEBGL);
+                layerTree.setSelectorValue(gc2Id, LAYER.WEBGL);
 
                 let webGLDataStores = layerTree.getWebGLStores();
                 if (webGLLayerId in webGLDataStores) {
                     backboneEvents.get().trigger("startLoading:layers", webGLLayerId);
+                    // The layer is added to the map before the load, so the features are drawn
+                    // while they are streamed from the server
+                    cloud.get().layerControl.addOverlay(webGLDataStores[webGLLayerId].layer, webGLLayerId);
+                    cloud.get().map.addLayer(webGLDataStores[webGLLayerId].layer);
                     webGLDataStores[webGLLayerId].load(true, () => {
-                        cloud.get().layerControl.addOverlay(webGLDataStores[webGLLayerId].layer, webGLLayerId);
-                        let existingLayer = cloud.get().getLayersByName(webGLLayerId);
-                        cloud.get().map.addLayer(existingLayer);
                         _self.checkLayerControl(webGLLayerId, doNotLegend, setupControls);
 
                         resolve();

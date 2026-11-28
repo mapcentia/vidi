@@ -478,6 +478,22 @@ Ovenstående sættes i GC2 Meta.
 .. note::
     Hvis extension ``editor`` er aktiv vil ``crossMultiSelect`` bliver sat til ``false``.
 
+.. _configjs_rasterlayersinmaplibre:
+
+rasterLayersInMaplibre
+*****************************************************************
+
+Vector tile- og WebGL-lag tegnes af MapLibre i ét fælles kort (ét canvas), mens raster-lag som standard tegnes af Leaflet i hver deres pane. Et canvas kan ikke flettes ind mellem Leaflet-lagene, så en blanding af MapLibre-lag og raster-lag kan ikke sorteres korrekt indbyrdes.
+
+Når denne er sat til ``true`` tegnes raster-lagene også af MapLibre, så de sorteres sammen med vector tile- og WebGL-lagene efter rækkefølgen i lagtræet. Det gælder både flisebaserede og "single tiled" raster-lag. Feature info, mouse over (UTF grid), filtre, labels og gennemsigtighed virker som før.
+
+.. code-block:: json
+
+    "rasterLayersInMaplibre": true,
+
+.. note::
+    Indstillingen virker, når kortet er i ``EPSG:3857`` eller ``EPSG:25832`` (se ``crs``), og gælder ikke baggrundskort. Almindelige vektor-lag tegnes stadig af Leaflet og ligger samlet over eller under MapLibre-lagene.
+
 .. _configjs_activatemaintab:
 
 activateMainTab

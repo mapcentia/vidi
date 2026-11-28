@@ -7,6 +7,37 @@ and this project adheres to [CalVer](https://calver.org/).
 
 ## [UNRELEASED] - 2026-26-11
 ### Changed
+- Vector tile (MVT) and WebGL layers are drawn by MapLibre GL JS instead of the Leaflet plugins
+  `Leaflet.VectorGrid` and `Leaflet.glify`, which are removed from the build. All MapLibre layers,
+  including base layers of type `MVT`, are drawn in one shared MapLibre map with a single WebGL
+  context (`browser/modules/maplibreLayers.js`). The layers share one canvas, so they can't be
+  stacked between the Leaflet layers one by one: among themselves they follow the order of the
+  layer tree, with an `MVT` base layer the canvas lies just above the raster base layers, and
+  without one it takes the place of the top most MapLibre overlay. Base layers shown in the
+  side-by-side/overlay mode still get a canvas of their own, as they are clipped and faded one by one.
+- WebGL layers are drawn while their features are streamed from the server (NDJSON). Before the
+  layer was first shown when the whole stream was received. The features are handed over to
+  MapLibre in batches, and only the tiles touched by a batch are redrawn. Clicking a feature opens
+  the same pop-up as for vector layers.
+- Feature info on click works for vector tile (MVT) layers. They are queried on the server like
+  raster tile layers, so the info templates, field configuration and editing are the same.
+- `crossMultiSelect` works across all four layer types. A click on a vector or WebGL feature, or
+  in the map with feature info on, gives one pop-up with the features of the vector, WebGL, raster
+  tile and vector tile layers at the point.
+- Features of WebGL layers can be edited and deleted from the pop-up. A selected feature gets a
+  Leaflet layer of its own, which highlights it and is handed over to the editor.
+- After an edit is committed, the representation of the layer which is shown (vector, vector tile
+  or WebGL) is reloaded. Before a vector tile or WebGL layer was switched to its default type.
+- WebGL layers can be filtered like vector layers. The "More tools" button is enabled for a WebGL
+  layer which is switched on, and gives access to the filters. A changed filter streams the
+  features again with the filter applied on the server.
+- With `crossMultiSelect` the feature opened in the pop-up is dashed, and it becomes solid again
+  when it's closed or another feature is opened. This works the same for all four layer types:
+  before only vector features went back to solid, and a clicked vector feature was dashed from the
+  start without being opened. The highlight of a selected WebGL feature has the same style as the
+  result of feature info on tile layers (`tiles_selected_style` in the meta of the layer or red).
+- Switching between `MVT` base layers no longer creates a new MapLibre map. The sources and layers
+  of the style are swapped inside the shared map, so overlays and their data stay in place.
 - MapLibre GL JS is upgraded from 5.24 to 6.19. Version 6 ships as ES modules only, so the build now
   bundles it into `libs.min.js` as the global `maplibregl` and copies its worker to
   `public/js/build/maplibre-gl-worker.mjs`, which must be served next to `libs.min.js`.
@@ -24,6 +55,38 @@ and this project adheres to [CalVer](https://calver.org/).
   of once for each layer in the group.
 
 ### Added
+- Vector tile (MVT) and WebGL layers have a style tool under "More tools", like the style function
+  of vector layers. The style is JSON with MapLibre paint properties for the three MapLibre layers a
+  layer is drawn with, and expressions can be used for data driven styling:
+  `{"fill": {...}, "line": {...}, "circle": {...}}`. The layer is restyled in place without a
+  reload, and a style MapLibre rejects is not applied. The style is stored in the state
+  (`maplibreStyles` in the state of `layerTree`), and a default can be set with the meta property
+  `maplibre_style` of the layer.
+- The style of vector tile and WebGL layers can have symbols (icons and text) with the key `symbol`,
+  which takes both paint and layout properties: `{"symbol": {"icon-image": "/images/bus.svg",
+  "icon-size": 0.5, "text-field": ["get", "name"]}}`. An `icon-image` is the URL of an image (PNG
+  or SVG, also as a data URL), which is loaded when it's needed, and it can be an expression, so
+  features can have different icons. An icon takes the place of the default circle. Text needs
+  fonts: set the key `glyphs` in the style to a URL with `{fontstack}` and `{range}`, unless the
+  base layer is a MapLibre style with fonts. Layout properties (like `line-cap` and `visibility`)
+  can be set for the other layers too.
+- New run configuration setting `rasterLayersInMaplibre`. When it's `true`, the raster tile layers
+  (tiled and single tiled) are drawn by MapLibre in the shared MapLibre map instead of by Leaflet,
+  so a mix of raster, vector tile and WebGL layers is stacked by the order of the layer tree. A
+  single tiled layer is one image for the view, which is requested again when the map is moved. The
+  setting has effect in `EPSG:3857` and `EPSG:25832`, and not for base layers. Default is `false`.
+- The layers drawn by MapLibre (vector tile, WebGL and raster with `rasterLayersInMaplibre`) work
+  when the map is in `EPSG:25832` (`crs` in the run configuration). The projection is registered in
+  MapLibre with its experimental support for custom projections, set up in `browser/modules/crs.js`
+  to follow the MapCache grid `25832` of GC2. Vector tiles are fetched from that grid when they are
+  cached, and else from WMS with the bounding box of the tile. WebGL layers are projected in the
+  workers of MapLibre by a new file, `public/js/build/maplibre-projection-worker.mjs`, which is
+  built by `npm run build:libs` and must be served next to `libs.min.js`. Base layers of type `MVT`
+  are not supported in `EPSG:25832`.
+- Mouse over works on vector tile (MVT) and WebGL layers with the same setup as the UTF grid of
+  raster tile layers and vector layers use: the meta properties `hover_active` and
+  `info_template_hover` of the layer and the `mouseover` property of its fields. The attributes are
+  read from the features in the browser, so no UTF grid is requested for these layers.
 - The text in the filter above the layer tree is stored in the state (`treeFilter` in the state of
   `layerTree`), so it is restored when the page is reloaded and is part of state snapshots. A rebuild
   of the tree no longer drops the filter while the text stays in the input.
