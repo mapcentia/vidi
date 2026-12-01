@@ -45,6 +45,14 @@ const OPACITY_PROPERTIES = {
 };
 // The MapLibre layers an overlay can be drawn with, bottom first
 const LAYER_TYPES = ['fill', 'line', 'circle', 'symbol'];
+// The geometry layers can have labels: properties of a symbol layer given together with their own
+// properties, like {"line": {"line-color": "#ff0000", "text-field": "{name}"}}. They are drawn by a
+// symbol layer for the geometry type, above all the geometry layers.
+const LABELED_TYPES = ['fill', 'line', 'circle'];
+const LABEL_SUFFIX = '-labels';
+const SYMBOL_PROPERTY = /^(text|icon|symbol)-/;
+// All ids of layers an overlay can have, bottom first
+const LAYER_IDS = ['fill', 'line', 'circle', ...LABELED_TYPES.map(type => type + LABEL_SUFFIX), 'symbol'];
 // A style has the properties of a layer in one object. MapLibre keeps them apart as paint and
 // layout properties, so they are sorted out with these.
 const LAYOUT_PROPERTIES = {
@@ -134,6 +142,9 @@ class MaplibreHost {
         this.projection = getMaplibreProjection(map.options.crs && map.options.crs.code);
         this.hovered = null;
         this.hoveredKey = null;
+        // Set while two base layers are shown at once, see _syncTwoLayersMode()
+        this.baseSuspended = false;
+        map.on('layeradd layerremove', this._syncTwoLayersMode, this);
         map.on('click', this._onClick, this);
         map.on('mousemove', L.Util.throttle(this._onMouseMove, MOUSE_INTERVAL, this), this);
         map.on('mouseout', () => this._setHovered(null, null));
@@ -359,8 +370,9 @@ class MaplibreHost {
     }
 
     /**
-     * Text needs a URL to glyphs (fonts). It can be set in the style of an overlay, and is shared
-     * by all layers in the map. The style of a MapLibre base layer sets its own.
+     * Text is drawn with the fonts of the browser, unless a URL to glyphs (fonts) is set. It can be
+     * set in the style of an overlay, and is shared by all layers in the map. The style of a
+     * MapLibre base layer sets its own.
      */
     _setGlyphs(overlay) {
         const gl = this.getGlMap();
@@ -518,7 +530,7 @@ class MaplibreHost {
         };
         const sorted = this.overlays.map(overlay => ({overlay, z: zIndex(overlay)})).sort((a, b) => a.z - b.z);
         const top = sorted.length > 0 ? sorted[sorted.length - 1].z : 0;
-        pane.style.zIndex = (this.base || top === 0) ? BASE_Z_INDEX : top;
+        pane.style.zIndex = ((this.base && !this.baseSuspended) || top === 0) ? BASE_Z_INDEX : top;
         this.sorted = sorted.map(item => item.overlay);
 
         const gl = this.getGlMap();
@@ -620,6 +632,30 @@ class MaplibreHost {
 
     // ---- Base layer ----
 
+    /**
+     * In the "two layers at once" mode (side-by-side/overlay) the two base layers are added to the
+     * map on top of the base layer chosen the normal way, which stays in the map below them. A
+     * MapLibre base layer is drawn in the shared canvas though, which lies above the base layers
+     * of Leaflet, so it would cover the two. It's taken out of the canvas while the mode is on.
+     * The overlays stay.
+     */
+    _syncTwoLayersMode() {
+        const suspended = Object.values(this.map._layers).some(isInTwoLayersMode);
+        if (suspended === this.baseSuspended) return;
+        this.baseSuspended = suspended;
+        if (this.base && this.getGlMap() && this.ready) {
+            if (suspended) {
+                this.baseToken++;
+                this._removeBase();
+            } else {
+                this.base._glPending = true;
+                this._markLoading(this.base);
+                this._applyBase();
+            }
+        }
+        this.reorder();
+    }
+
     setBase(proxy) {
         this.base = proxy;
         proxy._glPending = true;
@@ -657,6 +693,11 @@ class MaplibreHost {
     async _applyBase() {
         const proxy = this.base;
         const token = ++this.baseToken;
+        if (this.baseSuspended) {
+            // Applied when the "two layers at once" mode is left
+            proxy._glPending = false;
+            return;
+        }
         let style;
         try {
             style = await proxy.getStyle();
@@ -695,6 +736,11 @@ class MaplibreHost {
         gl.triggerRepaint();
     }
 }
+
+/**
+ * Tells if a Leaflet layer is one of the two base layers of the "two layers at once" mode
+ */
+const isInTwoLayersMode = (layer) => !!(layer._vidi_twolayersatonce_sidebyside || layer._vidi_twolayersatonce_overlay);
 
 const getHost = (map) => {
     if (!hosts.has(map)) hosts.set(map, new MaplibreHost(map));
@@ -748,7 +794,7 @@ const MaplibreOverlay = L.Layer.extend({
      * Returns the ids of all the MapLibre layers the overlay can have
      */
     getGlLayerIds: function () {
-        return LAYER_TYPES.map(type => this.getSourceId() + ':' + type);
+        return LAYER_IDS.map(id => this.getSourceId() + ':' + id);
     },
 
     getGlLayers: function () {
@@ -757,6 +803,14 @@ const MaplibreOverlay = L.Layer.extend({
         const custom = this.options.paint || {};
         const opacity = isNaN(parseFloat(this.options.opacity)) ? 1 : parseFloat(this.options.opacity);
         const isSet = (type) => custom[type] && typeof custom[type] === 'object' && !Array.isArray(custom[type]);
+        const symbolDefaults = {
+            // Icons are markers: all of them are shown, also where they overlap
+            'icon-allow-overlap': true,
+            // A text which collides with another is left out, but its icon is kept
+            'text-optional': true,
+            'icon-opacity': 1,
+            'text-opacity': 1
+        };
         const defaults = {
             fill: {'fill-color': color, 'fill-opacity': 0.2},
             line: {'line-color': color, 'line-width': 2, 'line-opacity': 1},
@@ -768,14 +822,7 @@ const MaplibreOverlay = L.Layer.extend({
                 'circle-stroke-width': 1,
                 'circle-stroke-opacity': 1
             },
-            symbol: {
-                // Icons are markers: all of them are shown, also where they overlap
-                'icon-allow-overlap': true,
-                // A text which collides with another is left out, but its icon is kept
-                'text-optional': true,
-                'icon-opacity': 1,
-                'text-opacity': 1
-            }
+            symbol: symbolDefaults
         };
         const filters = {
             fill: ['==', '$type', 'Polygon'],
@@ -783,14 +830,28 @@ const MaplibreOverlay = L.Layer.extend({
             line: ['!=', '$type', 'Point'],
             circle: ['==', '$type', 'Point']
         };
-        return LAYER_TYPES.filter(type => {
-            // Only with a style
-            if (type === 'symbol') return isSet('symbol');
-            // An icon takes the place of the default circle, like a marker does in a vector layer
-            if (type === 'circle') return isSet('circle') || !(isSet('symbol') && custom.symbol['icon-image'] !== undefined);
-            return true;
-        }).map(type => {
-            const properties = {...defaults[type], ...(isSet(type) ? custom[type] : {})};
+        // Labels of lines follow the line, and are not put on the outline of polygons
+        const labelDefaults = {
+            fill: symbolDefaults,
+            line: {...symbolDefaults, 'symbol-placement': 'line'},
+            circle: symbolDefaults
+        };
+        const labelFilters = {
+            fill: filters.fill,
+            line: ['==', '$type', 'LineString'],
+            circle: filters.circle
+        };
+        // The properties of a geometry layer, which are its own and the ones for its labels
+        const split = (type) => {
+            const own = {}, labels = {};
+            if (isSet(type)) {
+                Object.keys(custom[type]).forEach(property => {
+                    (SYMBOL_PROPERTY.test(property) ? labels : own)[property] = custom[type][property];
+                });
+            }
+            return {own, labels};
+        };
+        const build = (id, type, properties, filter) => {
             OPACITY_PROPERTIES[type].forEach(property => {
                 if (typeof properties[property] === 'number') properties[property] = properties[property] * opacity;
             });
@@ -798,11 +859,29 @@ const MaplibreOverlay = L.Layer.extend({
             Object.keys(properties).forEach(property => {
                 (isLayoutProperty(type, property) ? layout : paint)[property] = properties[property];
             });
-            const layer = {id: source + ':' + type, type, source, paint, layout};
-            if (filters[type]) layer.filter = filters[type];
+            const layer = {id: source + ':' + id, type, source, paint, layout};
+            if (filter) layer.filter = filter;
             if (this.options.sourceLayer) layer['source-layer'] = this.options.sourceLayer;
             return layer;
+        };
+        // An icon takes the place of the default circle, like a marker does in a vector layer
+        const hasIcon = isSet('symbol') && custom.symbol['icon-image'] !== undefined;
+        const layers = [];
+        LABELED_TYPES.forEach(type => {
+            if (type === 'circle' && !isSet('circle') && hasIcon) return;
+            layers.push(build(type, type, {...defaults[type], ...split(type).own}, filters[type]));
         });
+        LABELED_TYPES.forEach(type => {
+            const labels = split(type).labels;
+            if (Object.keys(labels).length > 0) {
+                layers.push(build(type + LABEL_SUFFIX, 'symbol', {...labelDefaults[type], ...labels}, labelFilters[type]));
+            }
+        });
+        // Symbols for all geometry types, only with a style
+        if (isSet('symbol')) {
+            layers.push(build('symbol', 'symbol', {...defaults.symbol, ...custom.symbol}));
+        }
+        return layers;
     },
 
     setOpacity: function (opacity) {
@@ -1189,41 +1268,88 @@ const MaplibreBaseLayer = L.Layer.extend({
     },
 
     _inTwoLayersMode: function () {
-        return !!(this._vidi_twolayersatonce_sidebyside || this._vidi_twolayersatonce_overlay);
+        return isInTwoLayersMode(this);
+    },
+
+    /**
+     * Tells if the layer is drawn in a canvas of its own instead of in the shared one: in the "two
+     * layers at once" mode, and when it's faded. MapLibre can't fade a group of layers, and fading
+     * the shared canvas would fade the overlays too, so a faded base layer is faded as an element.
+     */
+    _usesOwnCanvas: function () {
+        return this._inTwoLayersMode() || (this._opacity !== undefined && this._opacity < 1);
     },
 
     onAdd: function (map) {
-        if (this._inTwoLayersMode()) {
-            const layer = this._standalone = L.maplibreGL({
-                style: this.options.style,
-                canvasContextAttributes: {
-                    preserveDrawingBuffer: true
-                }
-            });
-            layer.on('add', () => {
-                try {
-                    layer._resizeContainer();
-                    layer._update();
-                } catch (e) {
-                    console.warn("Could not sync MapLibre layer with the map", e);
-                }
-            });
-            map.addLayer(layer);
-            if (this._opacity !== undefined) this.setOpacity(this._opacity);
+        if (this._usesOwnCanvas()) {
+            this._addOwnCanvas(map);
         } else {
-            this._host = getHost(map);
-            this._host.setBase(this);
+            this._addToSharedCanvas(map);
         }
     },
 
     onRemove: function (map) {
+        this._removeOwnCanvas(map);
+        this._removeFromSharedCanvas();
+    },
+
+    _addToSharedCanvas: function (map) {
+        this._host = getHost(map);
+        this._host.setBase(this);
+    },
+
+    _removeFromSharedCanvas: function () {
+        if (this._host) {
+            this._host.clearBase(this);
+            this._host = null;
+        }
+    },
+
+    _addOwnCanvas: function (map) {
+        // The side-by-side control clips the container of each of the two layers, and the
+        // overlap mode and the opacity fade it. They take the container to lie at the origin of the
+        // map pane, like the container of a tile layer does. The container of a MapLibre map
+        // does not (it's moved with the view, and is not absolutely positioned, so it can't be
+        // clipped at all), so the map gets a pane of its own to be the container. The pane is
+        // inside the tile pane, where it's stacked with the other base layer like two tile
+        // layers are: by the z-index the layer control gives each layer it gets (see setZIndex).
+        this._paneName = 'maplibre-base-' + (++uidCounter);
+        this._pane = map.createPane(this._paneName, map.getPane('tilePane'));
+        this._pane.style.zIndex = this._zIndex !== undefined ? this._zIndex : 1;
+        if (this._opacity !== undefined) this._pane.style.opacity = this._opacity;
+        const layer = this._standalone = L.maplibreGL({
+            style: this.options.style,
+            pane: this._paneName,
+            canvasContextAttributes: {
+                preserveDrawingBuffer: true
+            }
+        });
+        layer.on('add', () => {
+            try {
+                layer._resizeContainer();
+                layer._update();
+            } catch (e) {
+                console.warn("Could not sync MapLibre layer with the map", e);
+            }
+            // The same events as the shared canvas gives the layer
+            this.fire('loading');
+            layer.getMaplibreMap().once('idle', () => {
+                if (this._standalone === layer) this.fire('load');
+            });
+        });
+        map.addLayer(layer);
+    },
+
+    _removeOwnCanvas: function (map) {
         if (this._standalone) {
             map.removeLayer(this._standalone);
             this._standalone = null;
         }
-        if (this._host) {
-            this._host.clearBase(this);
-            this._host = null;
+        if (this._pane) {
+            L.DomUtil.remove(this._pane);
+            delete map._panes[this._paneName];
+            delete map._paneRenderers[this._paneName];
+            this._pane = null;
         }
     },
 
@@ -1253,19 +1379,44 @@ const MaplibreBaseLayer = L.Layer.extend({
         return this._host ? this._host.getGlMap() : null;
     },
 
+    /**
+     * Returns the element to clip or fade the layer through
+     */
     getContainer: function () {
-        if (this._standalone) return this._standalone.getContainer();
+        if (this._pane) return this._pane;
         return this._host ? this._host.getContainer() : null;
     },
 
     /**
-     * Only a base layer with its own canvas can be faded. In the shared canvas it would fade the
-     * overlays too.
+     * Called by the layer control of Leaflet with a rising number for each layer added to it, like
+     * it does with tile layers. It decides which of two base layers shown at once is on top.
+     */
+    setZIndex: function (zIndex) {
+        this._zIndex = zIndex;
+        if (this._pane) this._pane.style.zIndex = zIndex;
+        return this;
+    },
+
+    /**
+     * Fades the layer. A faded layer is moved to a canvas of its own, and back to the shared one
+     * when it's opaque again (see _usesOwnCanvas).
      */
     setOpacity: function (opacity) {
-        this._opacity = opacity;
-        if (this._standalone && this._standalone.getContainer()) {
-            this._standalone.getContainer().style.opacity = opacity;
+        opacity = parseFloat(opacity);
+        this._opacity = isNaN(opacity) ? 1 : opacity;
+        const map = this._map;
+        if (map) {
+            const own = this._usesOwnCanvas();
+            if (own && !this._standalone) {
+                this._removeFromSharedCanvas();
+                this._addOwnCanvas(map);
+            } else if (!own && this._standalone) {
+                this._removeOwnCanvas(map);
+                this._addToSharedCanvas(map);
+            }
+        }
+        if (this._pane) {
+            this._pane.style.opacity = this._opacity;
         }
         return this;
     },

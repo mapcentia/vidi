@@ -9,16 +9,20 @@ import PropTypes from 'prop-types';
 
 const PLACEHOLDER = `{
   "fill": {"fill-color": "#ff0000", "fill-opacity": 0.3},
-  "line": {"line-color": "#ff0000", "line-width": 2},
+  "line": {
+    "line-color": "#ff0000",
+    "line-width": 2,
+    "text-field": "{name}"
+  },
   "circle": {
     "circle-radius": 6,
-    "circle-color": ["match", ["get", "type"], "a", "#ff0000", "#0000ff"]
+    "circle-color": ["match", ["get", "type"], "a", "#ff0000", "#0000ff"],
+    "text-field": "{name}",
+    "text-offset": [0, 1.2]
   },
   "symbol": {
     "icon-image": "/images/marker.svg",
-    "icon-size": 0.5,
-    "text-field": ["get", "name"],
-    "text-offset": [0, 1.5]
+    "icon-size": 0.5
   },
   "glyphs": "https://example.com/fonts/{fontstack}/{range}.pbf"
 }`;
@@ -91,8 +95,9 @@ class MaplibreStyleForm extends React.Component {
                 <small className="text-muted mb-2">
                     JSON with <a href="https://maplibre.org/maplibre-style-spec/layers/" target="_blank" rel="noopener">paint and layout properties</a> for
                     fill (polygons), line (lines and outlines), circle (points) and symbol (icons and text). Expressions can be used.
+                    Labels are set with text properties in fill, line or circle, like "text-field": "{'{name}'}".
                     An icon-image is the URL of an image (PNG or SVG) and takes the place of the circle.
-                    Text needs glyphs: a URL to fonts, unless the base layer is a MapLibre style with fonts.
+                    Text is drawn with the fonts of the browser. Set glyphs to a URL with fonts to use the ones in text-font instead.
                     Leave empty for the default style.
                 </small>
             </div>

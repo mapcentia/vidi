@@ -15,6 +15,10 @@ and this project adheres to [CalVer](https://calver.org/).
   layer tree, with an `MVT` base layer the canvas lies just above the raster base layers, and
   without one it takes the place of the top most MapLibre overlay. Base layers shown in the
   side-by-side/overlay mode still get a canvas of their own, as they are clipped and faded one by one.
+- "Display two layers at once" works with `MVT` base layers. A base layer of type `MVT` covered
+  the whole map instead of its own side, as the container of a MapLibre map can't be clipped by
+  the side-by-side control. Each of the two layers now has a pane of its own, which is clipped
+  and faded, and stacked with the other layer in the order they are chosen.
 - WebGL layers are drawn while their features are streamed from the server (NDJSON). Before the
   layer was first shown when the whole stream was received. The features are handed over to
   MapLibre in batches, and only the tiles touched by a batch are redrawn. Clicking a feature opens
@@ -66,10 +70,14 @@ and this project adheres to [CalVer](https://calver.org/).
   which takes both paint and layout properties: `{"symbol": {"icon-image": "/images/bus.svg",
   "icon-size": 0.5, "text-field": ["get", "name"]}}`. An `icon-image` is the URL of an image (PNG
   or SVG, also as a data URL), which is loaded when it's needed, and it can be an expression, so
-  features can have different icons. An icon takes the place of the default circle. Text needs
-  fonts: set the key `glyphs` in the style to a URL with `{fontstack}` and `{range}`, unless the
-  base layer is a MapLibre style with fonts. Layout properties (like `line-cap` and `visibility`)
+  features can have different icons. An icon takes the place of the default circle. Text is drawn
+  with the fonts of the browser. To use the fonts in `text-font`, set the key `glyphs` in the style
+  to a URL with `{fontstack}` and `{range}`. Layout properties (like `line-cap` and `visibility`)
   can be set for the other layers too.
+- Labels can be set directly on `fill`, `line` and `circle` in the style of vector tile and WebGL
+  layers, by giving text (or icon) properties together with the ones of the layer:
+  `{"line": {"line-color": "#ff0000", "text-field": "{gid}"}}`. Labels of lines follow the line,
+  and the ones of polygons and points are placed at the feature.
 - New run configuration setting `rasterLayersInMaplibre`. When it's `true`, the raster tile layers
   (tiled and single tiled) are drawn by MapLibre in the shared MapLibre map instead of by Leaflet,
   so a mix of raster, vector tile and WebGL layers is stacked by the order of the layer tree. A
@@ -83,6 +91,10 @@ and this project adheres to [CalVer](https://calver.org/).
   workers of MapLibre by a new file, `public/js/build/maplibre-projection-worker.mjs`, which is
   built by `npm run build:libs` and must be served next to `libs.min.js`. Base layers of type `MVT`
   are not supported in `EPSG:25832`.
+- Base layers of type `MVT` have the opacity slider of the other base layers. A faded base layer
+  is drawn in a canvas of its own, which is faded as a whole, so the layers of the style are not
+  seen through each other and the overlays are not faded. It's moved back to the shared MapLibre
+  map when it's opaque again.
 - Mouse over works on vector tile (MVT) and WebGL layers with the same setup as the UTF grid of
   raster tile layers and vector layers use: the meta properties `hover_active` and
   `info_template_hover` of the layer and the `mouseover` property of its fields. The attributes are

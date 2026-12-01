@@ -287,7 +287,6 @@ module.exports = module.exports = {
         const layerIdEncoded = Base64.encode(layerId).replace(/=/g, "");
         const sideBySideLayerControl = _self.getSideBySideLayerControl(layerId);
         const opacity = baseOpacity[layerId] ?? 100;
-        const layerType = window.setBaseLayers.find(bl => bl.id === layerId).type;
         return `<li class="list-group-item js-base-layer-control d-flex flex-column gap-1">
                     <div class="d-flex align-items-center${ingroup ? `px-3 border-start-0 border-end-0` : ``}">
                         <div class="d-flex align-items-center gap-1 me-auto">
@@ -297,7 +296,7 @@ module.exports = module.exports = {
                             ${sideBySideLayerControl}
                             <div>${layerName}</div>
                         </div>
-                        <button style="display: ${sideBySideLayerControl === '' ? 'inline' : 'none'}" class="btn btn-outline-secondary btn-sm me-1 ${layerType === 'MVT' ? 'd-none' : ''}" type="button" data-bs-toggle="collapse" data-bs-target="#collapse-${layerIdEncoded}" aria-expanded="true">
+                        <button style="display: ${sideBySideLayerControl === '' ? 'inline' : 'none'}" class="btn btn-outline-secondary btn-sm me-1" type="button" data-bs-toggle="collapse" data-bs-target="#collapse-${layerIdEncoded}" aria-expanded="true">
                             <i class="bi bi-droplet"></i>
                         </button>
                         <button
