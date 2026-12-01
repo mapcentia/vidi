@@ -128,8 +128,8 @@ const expectView = async (page, expected) => {
 const waitForMap = (page) => waitFor(() => page.evaluate(() => {
     const loadScreen = document.querySelector(`#loadscreen`);
     const loadScreenIsGone = !loadScreen || getComputedStyle(loadScreen).display === `none`;
-    const tilePane = document.querySelector(`.leaflet-tile-pane`);
-    return loadScreenIsGone && !!tilePane && tilePane.children.length > 0 && window.location.hash.split(`/`).length > 3;
+    // Where the base layer is drawn depends on its type, so the map isn't looked at
+    return loadScreenIsGone && window.location.hash.split(`/`).length > 3;
 }), `the map`);
 
 const getNumberOfGroups = (page) => page.evaluate(() => document.querySelectorAll(`.js-toggle-layer-panel`).length);

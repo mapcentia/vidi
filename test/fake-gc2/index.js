@@ -1,0 +1,295 @@
+/**
+ * A fake GC2 for the tests. It answers the calls Vidi makes to GC2 with the data in fixtures.js, in the
+ * formats the real GC2 answers in, so the tests need neither a running GC2 nor a database.
+ *
+ * It's started by test/setup.js when the tests are run. To try it by hand:
+ *
+ *   node test/fake-gc2/index.js 3098
+ *   GC2_HOST_OVERRIDE=http://127.0.0.1:3098 PORT=3099 node index.js
+ *
+ * What it covers: meta data, settings, base layers, legend, configurations, sessions, the key-value store
+ * (also used for state snapshots), SQL, search and the map images of layers. Calls it doesn't know are
+ * answered with 404 and written to the console, so a missing one is easy to spot.
+ *
+ * It's a stand-in and no test of GC2: when GC2 changes an answer, this file has to follow.
+ */
+
+const http = require(`http`);
+const {DATABASE, USER, LAYERS, SETTINGS, getMeta, getBaseLayerScript} = require(`./fixtures`);
+const {getImage} = require(`./png`);
+
+const base64urlEncode = (string) => Buffer.from(string).toString(`base64`)
+    .replace(/\+/g, `-`).replace(/\//g, `_`).replace(/=+$/, ``);
+
+const base64urlDecode = (string) => Buffer.from(string.replace(/-/g, `+`).replace(/_/g, `/`), `base64`).toString();
+
+/**
+ * Writes a value the way PostgreSQL writes jsonb: a space after colons and commas, and the keys of an
+ * object sorted by length and then by name. Some tests compare the stored text.
+ */
+const toJsonbText = (value) => {
+    if (Array.isArray(value)) {
+        return `[` + value.map(toJsonbText).join(`, `) + `]`;
+    }
+    if (value !== null && typeof value === `object`) {
+        const keys = Object.keys(value).filter(key => value[key] !== undefined)
+            .sort((a, b) => a.length - b.length || (a < b ? -1 : (a > b ? 1 : 0)));
+        return `{` + keys.map(key => JSON.stringify(key) + `: ` + toJsonbText(value[key])).join(`, `) + `}`;
+    }
+    return JSON.stringify(value);
+};
+
+const getLayerKey = (layer) => `${layer.schema}.${layer.table}`;
+
+const timestamp = () => new Date().toISOString().replace(`T`, ` `).replace(/\.\d+Z$/, `+00`);
+
+/**
+ * Creates a fake GC2. Each one has its own key-value store and sessions.
+ *
+ * @returns {http.Server}
+ */
+const create = () => {
+    const keyValues = new Map();
+    const sessions = new Set();
+    let nextId = 1;
+
+    /**
+     * Meta data of the layers a comma separated list of schemata and layers asks for
+     */
+    const getMetaFor = (query) => {
+        const asked = query.split(`,`).map(e => e.trim()).filter(e => e !== ``);
+        return LAYERS.filter(layer => asked.indexOf(layer.schema) !== -1 || asked.indexOf(getLayerKey(layer)) !== -1).map(getMeta);
+    };
+
+    /**
+     * The filter of the key-value API: one or more '{path}'='value' joined by "or"
+     */
+    const matchesFilter = (value, filter) => {
+        if (!filter) {
+            return true;
+        }
+        return filter.split(/\s+or\s+/i).some(part => {
+            const match = part.match(/^\s*'\{([^}]*)\}'\s*=\s*'([^']*)'\s*$/);
+            return match ? String(value?.[match[1]]) === match[2] : false;
+        });
+    };
+
+    const matchesLike = (key, like) => {
+        if (!like) {
+            return true;
+        }
+        const pattern = like.split(`%`).map(part => part.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`)).join(`.*`);
+        return new RegExp(`^${pattern}$`).test(key);
+    };
+
+    const handleKeyValue = (method, key, url, body, send) => {
+        const short = (entry) => ({id: entry.id, key: entry.key, value: entry.value});
+        const full = (entry) => ({...short(entry), created: entry.created, updated: entry.updated, owner: null, public: null});
+        const parseBody = () => {
+            try {
+                return JSON.parse(body);
+            } catch (e) {
+                return JSON.parse(base64urlDecode(body));
+            }
+        };
+        if (method === `GET` && !key) {
+            const data = [...keyValues.values()].filter(entry =>
+                matchesLike(entry.key, url.searchParams.get(`like`)) && matchesFilter(JSON.parse(entry.value), url.searchParams.get(`filter`))).map(short);
+            return send(200, {data, success: true});
+        }
+        if (method === `GET`) {
+            return send(200, keyValues.has(key) ? {data: short(keyValues.get(key)), success: true} : {data: [], success: true});
+        }
+        if (method === `POST`) {
+            if (keyValues.has(key)) {
+                return send(200, {success: false, message: `Key (key)=(${key}) already exists.`, code: 401});
+            }
+            const entry = {id: nextId++, key, value: toJsonbText(parseBody()), created: timestamp(), updated: timestamp()};
+            keyValues.set(key, entry);
+            return send(200, {data: full(entry), success: true});
+        }
+        if (method === `PUT`) {
+            if (!keyValues.has(key)) {
+                return send(200, {data: null, success: true});
+            }
+            const entry = keyValues.get(key);
+            entry.value = toJsonbText(parseBody());
+            entry.updated = timestamp();
+            return send(200, {data: full(entry), success: true});
+        }
+        if (method === `DELETE`) {
+            keyValues.delete(key);
+            return send(200, {success: true, data: key});
+        }
+        return send(405, {success: false, message: `Method not allowed`});
+    };
+
+    const handleSql = (body, send) => {
+        let parameters;
+        try {
+            parameters = JSON.parse(body);
+        } catch (e) {
+            return send(400, {success: false, message: `Could not parse the request`, code: 400});
+        }
+        let q = parameters.q || ``;
+        if (parameters.base64 === true || parameters.base64 === `true`) {
+            q = base64urlDecode(q);
+        }
+        // Only what Vidi asks for a vector layer is answered: plain columns of one layer. Conditions are not
+        // applied, and a statement with functions is refused instead of answered wrongly.
+        const match = q.match(/^\s*select\s+([^()]+?)\s+from\s+"?([a-z0-9_]+)"?\."?([a-z0-9_]+)"?/i);
+        const layer = match ? LAYERS.find(l => l.schema === match[2] && l.table === match[3]) : null;
+        if (!layer) {
+            return send(400, {success: false, message: `The fake GC2 can't run this statement: ${q.slice(0, 200)}`, code: 400});
+        }
+        const typeOf = (name) => name === `gid` ? `int4` : (name === `the_geom` ? `geometry` : `varchar`);
+        const names = [`gid`, `navn`, `the_geom`];
+        return send(200, {
+            success: true,
+            forStore: names.map(name => ({name, type: typeOf(name)})),
+            forGrid: names.map(name => ({header: name, dataIndex: name, type: typeOf(name), typeObj: null})),
+            type: `FeatureCollection`,
+            features: layer.features.map(feature => ({
+                type: `Feature`,
+                geometry: feature.geometry,
+                properties: {gid: feature.gid, navn: feature.navn}
+            })),
+            _auth_check: {auth_level: `Write`, success: true, is_auth: false, session: null}
+        });
+    };
+
+    const handle = (req, res, body) => {
+        const url = new URL(req.url, `http://${req.headers.host}`);
+        const path = decodeURIComponent(url.pathname).replace(/\/+$/, ``);
+        const parts = path.split(`/`).filter(e => e !== ``);
+        const wantsText = (req.headers.accept || ``).indexOf(`text/plain`) !== -1;
+        const headers = {'Access-Control-Allow-Origin': `*`, 'Cache-Control': `no-store`};
+        const send = (status, data) => {
+            res.writeHead(status, {...headers, 'Content-Type': `application/json; charset=utf-8`});
+            res.end(JSON.stringify(data));
+        };
+        const sendRaw = (status, type, data) => {
+            res.writeHead(status, {...headers, 'Content-Type': type});
+            res.end(data);
+        };
+
+        if (req.method === `OPTIONS`) {
+            return sendRaw(204, `text/plain`, ``);
+        }
+
+        // Map images of layers: WMS and tiles. The image has something in it, so the layer counts as visible.
+        if (parts[0] === `wms` || parts[0] === `ows` || parts[0] === `mapcache`) {
+            const get = (name) => url.searchParams.get(name) || url.searchParams.get(name.toUpperCase());
+            if ((get(`format`) || ``).indexOf(`json`) !== -1) {
+                return send(200, {});
+            }
+            return sendRaw(200, `image/png`, getImage(get(`width`), get(`height`)));
+        }
+
+        if (parts[0] !== `api`) {
+            return sendRaw(200, `text/plain`, `Fake GC2 for the tests of Vidi`);
+        }
+        const [, version, resource, ...rest] = parts;
+
+        if (version === `v1` && resource === `meta`) {
+            return send(200, {data: getMetaFor(rest.slice(1).join(`/`)), auth: false, success: true, message: `geometry_columns_view fetched`, cache: {hit: false}});
+        }
+        if (version === `v1` && resource === `setting`) {
+            return send(200, {success: true, data: SETTINGS});
+        }
+        if (version === `v1` && resource === `baselayerjs`) {
+            return sendRaw(200, `application/javascript; charset=utf-8`, getBaseLayerScript(`http://${req.headers.host}`));
+        }
+        if (version === `v1` && resource === `legend`) {
+            const icon = getImage(17, 17).toString(`base64`);
+            const asked = (url.searchParams.get(`l`) || ``).split(`;`).filter(e => e !== ``);
+            return send(200, asked.filter(id => LAYERS.some(layer => getLayerKey(layer) === id.replace(/^[a-z]+:/, ``)))
+                .map(id => ({id, classes: [{name: id.split(`.`)[1], expression: null, img: icon}]})));
+        }
+        if (version === `v2` && resource === `configuration`) {
+            return send(200, {data: [], success: true});
+        }
+        if (version === `v2` && resource === `session`) {
+            if (req.method === `POST` && rest[0] === `start`) {
+                let credentials = {};
+                try {
+                    credentials = JSON.parse(body);
+                } catch (e) {
+                }
+                if (credentials.user !== USER.name || credentials.password !== USER.password) {
+                    return send(401, {success: false, message: `Could not authenticate the user. Check username and password`, code: 401});
+                }
+                const sessionId = `fake-session-${nextId++}`;
+                sessions.add(sessionId);
+                return send(200, {
+                    success: true,
+                    message: `Session started`,
+                    data: {
+                        screen_name: USER.name,
+                        session_id: sessionId,
+                        email: USER.email,
+                        subuser: false,
+                        api_key: `fake-api-key`,
+                        parentdb: DATABASE,
+                        properties: null
+                    }
+                });
+            }
+            const sessionId = ((req.headers.cookie || ``).match(/PHPSESSID=([^;]+)/) || [])[1];
+            return send(200, sessions.has(sessionId) ? {data: {message: `Session is active`, session: true, screen_name: USER.name}} :
+                {data: {message: `Session not started`, session: false}});
+        }
+        if (version === `v2` && resource === `keyvalue`) {
+            return handleKeyValue(req.method, rest[1], url, body, (status, data) => {
+                // Vidi asks for the answers of state snapshots as base64url text
+                return wantsText ? sendRaw(status, `text/plain`, base64urlEncode(JSON.stringify(data))) : send(status, data);
+            });
+        }
+        if (version === `v2` && (resource === `sql` || resource === `sqlwrapper`)) {
+            return handleSql(body, send);
+        }
+        if (version === `v2` && resource === `elasticsearch`) {
+            return send(200, {took: 1, timed_out: false, hits: {total: {value: 0, relation: `eq`}, max_score: null, hits: []}});
+        }
+
+        console.warn(`Fake GC2: no answer for ${req.method} ${req.url}`);
+        return send(404, {success: false, message: `The fake GC2 has no answer for ${req.method} ${path}`, code: 404});
+    };
+
+    return http.createServer((req, res) => {
+        const chunks = [];
+        req.on(`data`, chunk => chunks.push(chunk));
+        req.on(`end`, () => {
+            try {
+                handle(req, res, Buffer.concat(chunks).toString());
+            } catch (e) {
+                console.error(`Fake GC2: ${req.method} ${req.url} failed`, e);
+                res.writeHead(500, {'Content-Type': `application/json`});
+                res.end(JSON.stringify({success: false, message: e.message, code: 500}));
+            }
+        });
+    });
+};
+
+/**
+ * Starts a fake GC2
+ *
+ * @param {Number} port
+ *
+ * @returns {Promise<http.Server>}
+ */
+const start = (port) => new Promise((resolve, reject) => {
+    const server = create();
+    server.once(`error`, reject);
+    server.listen(port, `127.0.0.1`, () => resolve(server));
+});
+
+module.exports = {start, toJsonbText};
+
+if (require.main === module) {
+    const port = parseInt(process.argv[2]) || 3098;
+    start(port).then(() => console.log(`Fake GC2 is listening on http://127.0.0.1:${port}`)).catch(error => {
+        console.error(error.message);
+        process.exit(1);
+    });
+}

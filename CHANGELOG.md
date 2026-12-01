@@ -71,6 +71,11 @@ and this project adheres to [CalVer](https://calver.org/).
   content, so the first contentful paint came when all scripts were run.
 
 ### Added
+- The API and puppeteer tests start a fake GC2 (`test/fake-gc2`) and a Vidi that uses it, so `npm test` no
+  longer needs a running GC2 with a test database. Set `VIDI_TEST_URL` to test against a real one. See
+  `test/README.md`.
+- New environment variable `GC2_HOST_OVERRIDE` for the server. It takes priority over `gc2.host` in
+  `config/config.js`, where `GC2_HOST` is only used when no host is set in the file.
 - Vector tile (MVT) and WebGL layers have a style tool under "More tools", like the style function
   of vector layers. The style is JSON with MapLibre paint properties for the three MapLibre layers a
   layer is drawn with, and expressions can be used for data driven styling:

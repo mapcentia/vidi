@@ -97,13 +97,13 @@ To add an extension `foo`:
 ## Testing
 
 ```
-npm test                              # full suite: unit + api + puppeteer smoke (~2 min)
+npm test                              # full suite: unit + api + puppeteer (~6 min)
 npx mocha -t 100000 --recursive test/unit
-npx mocha -t 100000 --recursive test/api
-npx mocha test/puppeteer/bootstrap.js -t 100000 test/puppeteer/smoke.test.js
+npx mocha test/setup.js -t 100000 --recursive test/api
+npx mocha test/setup.js test/puppeteer/bootstrap.js -t 100000 test/puppeteer/smoke.test.js
 ```
 
-API and puppeteer tests expect a local Vidi on `http://127.0.0.1:3000` backed by a GC2 with the `mydb` test database (override with `VIDI_TEST_URL`, `VIDI_TEST_DATABASE`, `VIDI_TEST_LAYER`). The old puppeteer suite written for the 2019–2020 UI is in `test/puppeteer-legacy` (`npm run test_legacy`) and does not pass. See `test/README.md`.
+API and puppeteer tests start a fake GC2 (`test/fake-gc2`) and a Vidi that uses it themselves (`test/setup.js`), so they need a build (`npm run build`) but no running GC2. Set `VIDI_TEST_URL` to test a running Vidi with a real GC2 instead (then also `VIDI_TEST_DATABASE`, `VIDI_TEST_LAYER`). The old puppeteer suite written for the 2019–2020 UI is in `test/puppeteer-legacy` (`npm run test_legacy`) and does not pass. See `test/README.md`.
 
 ## Things that look broken but aren't
 

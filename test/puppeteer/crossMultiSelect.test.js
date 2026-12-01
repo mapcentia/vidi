@@ -157,6 +157,11 @@ describe(`crossMultiSelect`, () => {
     let target = false, skipReason = false;
 
     before(async () => {
+        // The test clicks on real features and needs the SQL and the tiles of a real GC2
+        if (helpers.USES_FAKE_GC2) {
+            skipReason = `needs a real GC2 (set VIDI_TEST_URL to a Vidi that has one)`;
+            return;
+        }
         const [schema, table] = LAYER.split(`.`);
         const meta = await getJson(`${helpers.API_URL}/meta/${helpers.DATABASE}/${schema}`);
         const layer = (meta.data || []).find(l => l.f_table_schema === schema && l.f_table_name === table);

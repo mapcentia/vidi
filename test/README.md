@@ -4,7 +4,7 @@ https://travis-ci.org/sashuk/vidi
 
 ## Running the tests
 
-`npm test` runs three suites. They expect a local Vidi on `http://127.0.0.1:3000` (`node index.js`) backed by a GC2 that has the test database:
+`npm test` runs three suites. The API and puppeteer suites start what they need themselves: a fake GC2 and a Vidi that uses it (see "The fake GC2" below). Vidi must be built first (`npm run build`), and no GC2 has to run.
 
 - `test/unit` – Mocha unit tests, no server needed.
 - `test/api` – HTTP tests against Vidi's API. They log in as `mydb`/`hawk2000` and use the `mydb` database. The static PNG test filters `public.planer` on `gid`.
@@ -16,9 +16,35 @@ https://travis-ci.org/sashuk/vidi
 PUPPETEER_EXECUTABLE_PATH="/path/to/chrome" VIDI_TEST_LAYER=public.my_layer npx mocha test/puppeteer/bootstrap.js -t 100000 test/puppeteer/crossMultiSelect.test.js
 ```
 
+### The fake GC2
+
+`test/setup.js` is the first file on the command line of mocha for the API and puppeteer suites. It starts the fake GC2 in `test/fake-gc2` on port 3098 and a Vidi on port 3099 that is pointed at it with `GC2_HOST_OVERRIDE`, and stops both when the tests are done. The output of that Vidi is written to `vidi-test-server.log` in the temp directory of the system.
+
+The fake GC2 answers the calls Vidi makes to GC2 in the formats GC2 uses: meta data, settings, base layers, legend, configurations, sessions (`mydb`/`hawk2000`), the key-value store (also used for state snapshots), SQL for vector layers, and map images. Its data is in `test/fake-gc2/fixtures.js`: the layers `public.punkt` and `public.planer` in the group "Test" and `public.omraader` in the group "Andet", with features around 9.9, 57.05. The key-value store is kept in memory and is empty at each run.
+
+What it does not do:
+
+- It's no test of GC2. When GC2 changes an answer, the fake has to follow.
+- Map images are a square on a transparent background and not the features, and filters are not applied.
+- SQL is only answered for the plain selects Vidi sends for vector layers. `crossMultiSelect.test.js` clicks on real features and is skipped.
+- Base layers come from `config/config.js` and from the internet as always, and Vidi itself uses the rest of `config/config.js` (extensions, Redis).
+
+To run the tests against a real GC2 instead, start a Vidi that uses it and set `VIDI_TEST_URL`. Then nothing is started, and `VIDI_TEST_LAYER` must name a layer that exists there:
+
+```
+VIDI_TEST_URL=http://127.0.0.1:3000 VIDI_TEST_LAYER=public.my_layer npm test
+```
+
+Single files are run the same way as in `package.json`, with `test/setup.js` first:
+
+```
+npx mocha test/setup.js test/puppeteer/bootstrap.js -t 100000 test/puppeteer/startup.test.js
+```
+
 Settings (environment variables):
 
-- `VIDI_TEST_URL` – Vidi base URL, default `http://127.0.0.1:3000`.
+- `VIDI_TEST_URL` – base URL of a running Vidi to test instead of starting one on the fake GC2. Without `test/setup.js` on the command line the default is `http://127.0.0.1:3000`.
+- `VIDI_TEST_PORT`, `VIDI_TEST_GC2_PORT` – ports of the Vidi and the fake GC2 that are started, default 3099 and 3098.
 - `VIDI_TEST_DATABASE` – database for the puppeteer tests, default `mydb`.
 - `VIDI_TEST_LAYER` – layer key for the puppeteer tests, default `public.punkt`.
 - `VIDI_TEST_CHROME` – path of the browser for the puppeteer tests. The Chromium that comes with puppeteer is too old to run Vidi, so an installed Chrome or Chromium is used when one is found in a usual place.

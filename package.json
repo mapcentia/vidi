@@ -9,7 +9,7 @@
     "build:css": "node build.mjs --css",
     "build:libs": "node build.mjs --libs",
     "watch": "node build.mjs --watch",
-    "test": "nyc mocha -t 100000 --recursive test/unit && nyc mocha -t 100000 --recursive test/api && nyc mocha test/puppeteer/bootstrap.js -t 100000 --recursive test/puppeteer",
+    "test": "nyc mocha -t 100000 --recursive test/unit && nyc mocha test/setup.js -t 100000 --recursive test/api && nyc mocha test/setup.js test/puppeteer/bootstrap.js -t 100000 --recursive test/puppeteer",
     "test_legacy": "nyc mocha test/puppeteer/bootstrap.js -t 100000 --recursive test/puppeteer-legacy",
     "build_docs": "sphinx-build ./docs ./docs/_build/html/da",
     "gettext": "sphinx-build ./docs -b gettext ./docs/_build/gettext",
