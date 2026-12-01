@@ -10,6 +10,9 @@ var config = require('../../config/config.js').gc2;
 var fs = require('fs');
 const {Readable} = require('stream');
 
+// Milliseconds between the times the compression is told to send what it has of an NDJSON response
+const NDJSON_FLUSH_INTERVAL = 50;
+
 var query = async function (req, response) {
     req.setTimeout(0); // no timeout
     var db = req.params.db,
@@ -110,6 +113,28 @@ var query = async function (req, response) {
             response.end();
         });
         nodeStream.pipe(response);
+        // NDJSON is read by the client while it arrives, so the features can be drawn progressively. The
+        // compression of the response (brotli in particular) holds data back until it has enough of it, so
+        // it's told to send what it has. That's done at intervals, as each flush costs a bit of compression.
+        if (format === "ndjson" && typeof response.flush === "function") {
+            let lastFlush = 0;
+            let timer = null;
+            const flush = () => {
+                timer = null;
+                lastFlush = Date.now();
+                response.flush();
+            };
+            nodeStream.on('data', () => {
+                if (Date.now() - lastFlush >= NDJSON_FLUSH_INTERVAL) {
+                    clearTimeout(timer);
+                    flush();
+                } else if (timer === null) {
+                    // What arrives right after a flush must not wait for more data to come
+                    timer = setTimeout(flush, NDJSON_FLUSH_INTERVAL);
+                }
+            });
+            nodeStream.on('close', () => clearTimeout(timer));
+        }
     }
 };
 router.all('/api/sql/:db', query);

@@ -66,6 +66,10 @@ and this project adheres to [CalVer](https://calver.org/).
   for just these layers first, which is much faster than for whole schemata.
 - The layer tree no longer waits one second before it switches on the active layers and reports that it's
   ready.
+- WebGL layers are drawn progressively while their features arrive. The features are handed over to
+  MapLibre every 100 ms instead of 5000 at a time, so layers with fewer features no longer show up all at
+  once at the end. The proxy for SQL tells the compression to send what it has of an NDJSON response:
+  brotli, which browsers ask for, held the first data back for 0.3-0.4 seconds.
 - The spinner of the load screen is an SVG that is shown from the very first paint, so the first contentful
   paint (FCP) comes right away. Before, the spinner was a styled `div`, which browsers don't count as
   content, so the first contentful paint came when all scripts were run.
@@ -74,6 +78,8 @@ and this project adheres to [CalVer](https://calver.org/).
 - The API and puppeteer tests start a fake GC2 (`test/fake-gc2`) and a Vidi that uses it, so `npm test` no
   longer needs a running GC2 with a test database. Set `VIDI_TEST_URL` to test against a real one. See
   `test/README.md`.
+- `npm run test:gc2` runs the same tests against a real, clean GC2: it starts the test environment of
+  geocloud2 in Docker, fills it with the test data and removes it again.
 - New environment variable `GC2_HOST_OVERRIDE` for the server. It takes priority over `gc2.host` in
   `config/config.js`, where `GC2_HOST` is only used when no host is set in the file.
 - Vector tile (MVT) and WebGL layers have a style tool under "More tools", like the style function
@@ -137,6 +143,8 @@ and this project adheres to [CalVer](https://calver.org/).
   without the header, so the whole file was downloaded (and cached) instead of the requested byte range.
 
 ### Fixed
+- The server no longer goes down when the host of the run-time config files (`configUrl`) can't be
+  reached. The request for the config is answered with 502 instead.
 - The active layers were switched on twice when the service worker got ready after the layer tree was
   built, typically on the first visit. This requested the layers twice and wrote them twice in the anchor.
 - Meta data that is fetched for single layers before their schema no longer changes the order of the

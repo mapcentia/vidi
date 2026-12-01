@@ -30,7 +30,9 @@ router.get('/api/config/:db/:file', function (req, response) {
         response.send(r.resolved);
     }).catch(e => {
         response.header('content-type', 'application/json');
-        response.status(e.status).send({
+        // There is no status if the host of the config files can't be reached. An undefined status
+        // made Express throw, which took the whole server down.
+        response.status(e.status || 502).send({
             success: false,
             message: "Could not get the requested config JSON file."
         });
