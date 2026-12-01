@@ -1480,9 +1480,12 @@ module.exports = {
                 applySetting(`dynamicLoad`, {});
                 applySetting(`vectorStyles`, {});
 
-                let storedTreeFilter = ((initialState && typeof initialState.treeFilter === `string`) ? initialState.treeFilter : "");
-
-                resolve({order, offlineModeSettings, storedTreeFilter});
+                // The filter is taken from the state as it was when Vidi started, because
+                // the state is stored again during start up, before the filter is restored
+                state.getStartupState().then(startupState => {
+                    const startupFilter = startupState?.modules?.[MODULE_NAME]?.treeFilter;
+                    resolve({order, offlineModeSettings, storedTreeFilter: (!urlparser.urlVars.state && typeof startupFilter === `string`) ? startupFilter : ""});
+                });
             });
         });
 

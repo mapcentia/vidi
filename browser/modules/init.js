@@ -84,6 +84,7 @@ module.exports = {
             forceOffCanvasInfo: false,
             showOffcanvas: false,
             expandFirstInLayerTree: false,
+            restoreStateOnStartup: false,
             advancedBaseLayerSwitcher: {
                 mode: 3,
                 default: 1,
@@ -590,32 +591,59 @@ module.exports = {
                                 modules.cloud.get().setMaxBounds(maxBounds);
                             }
                             if (!utils.parseZoomCenter(window.vidiConfig?.initZoomCenter) && !urlVars.state) {
-                                const extent = modules.setting.getExtent();
-                                if (extent !== null) {
-                                    modules.cloud.get().zoomToExtent(extent);
-                                } else {
-                                    modules.cloud.get().zoomToExtent();
-                                }
+                                // The view stored in the state has priority, if restoreStateOnStartup is set
+                                modules.state.applyStoredMapView().then(applied => {
+                                    if (!applied) {
+                                        const extent = modules.setting.getExtent();
+                                        if (extent !== null) {
+                                            modules.cloud.get().zoomToExtent(extent);
+                                        } else {
+                                            modules.cloud.get().zoomToExtent();
+                                        }
+                                    }
+                                });
                             }
                         })
                     }
                     // Meta
                     modules.meta.init(null, false, true).then(() => {
                         backboneEvents.get().trigger("ready:meta");
-                        modules.state.getState().then(st => {
+                        Promise.all([modules.state.getState(), modules.state.getStartupState()]).then(([st, startupState]) => {
                             // Don't recreate SQL store from snapshot
                             if (!st.modules?.layerTree) {
                                 st.modules.layerTree = {};
                             }
+                            // With restoreStateOnStartup the layers that were active the last time are
+                            // switched on again. The first time there are none stored, and config is used.
+                            const storedActiveLayers = modules.state.restoresOnStartup() && Array.isArray(startupState?.modules?.layerTree?.activeLayers) ? [...startupState.modules.layerTree.activeLayers] : null;
+                            // The restored layers keep the filters they had the last time
+                            if (storedActiveLayers) {
+                                [`arbitraryFilters`, `predefinedFilters`, `editorFilters`, `editorFiltersActive`].forEach(key => {
+                                    const value = startupState.modules.layerTree[key];
+                                    if (value && typeof value === "object") {
+                                        st.modules.layerTree[key] = JSON.parse(JSON.stringify(value));
+                                    }
+                                });
+                            }
                             // Set activeLayers from config if not snapshot
                             if (!urlVars.state) {
                                 st.modules.layerTree.activeLayers = window.vidiConfig.activeLayers;
+                                // The filter of the tree is kept from the last visit
+                                if (typeof startupState?.modules?.layerTree?.treeFilter === "string") {
+                                    st.modules.layerTree.treeFilter = startupState.modules.layerTree.treeFilter;
+                                }
                             }
                             modules.layerTree.setRecreateStores(false);
                             modules.layerTree.applyState(st.modules.layerTree, true).then(() => {
                                 modules.layerTree.setRecreateStores(true);
                                 // Switch on activeLayers from config if not snapshot
-                                if (!urlVars.state) {
+                                if (storedActiveLayers) {
+                                    console.info('Activating layers from stored state:', storedActiveLayers)
+                                    storedActiveLayers.forEach((l) => {
+                                        modules.switchLayer.init(l, true)
+                                    })
+                                    backboneEvents.get().trigger(`layerTree:activeLayersChange`);
+                                } else if (!urlVars.state) {
                                     if (window.vidiConfig?.activeLayers?.length > 0) {
                                         modules.meta.getLayerNamesFromSchemata(window.vidiConfig.activeLayers.map(i => i.replace('v:', ''))).then(layers => {
                                             window.vidiConfig.activeLayers.forEach(i => {

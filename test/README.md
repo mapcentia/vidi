@@ -8,13 +8,14 @@ https://travis-ci.org/sashuk/vidi
 
 - `test/unit` – Mocha unit tests, no server needed.
 - `test/api` – HTTP tests against Vidi's API. They log in as `mydb`/`hawk2000` and use the `mydb` database. The static PNG test filters `public.planer` on `gid`.
-- `test/puppeteer` – smoke tests in headless Chromium against the current UI (`smoke.test.js`). They use a layer in the `public` schema (`public.punkt` by default). The single-tile screenshot test is skipped when no base layer has `type: "wms"` and `singleTile: true` in `config/config.js`.
+- `test/puppeteer` – smoke tests in headless Chromium against the current UI (`smoke.test.js`). They use a layer in the `public` schema (`public.punkt` by default). The single-tile screenshot test is skipped when no base layer has `type: "wms"` and `singleTile: true` in `config/config.js`. `restoreState.test.js` tests the `restoreStateOnStartup` option with the same layer, which must have a `gid` field and be shown as raster tiles. It needs at least two base layers.
 
 Settings (environment variables):
 
 - `VIDI_TEST_URL` – Vidi base URL, default `http://127.0.0.1:3000`.
 - `VIDI_TEST_DATABASE` – database for the puppeteer tests, default `mydb`.
 - `VIDI_TEST_LAYER` – layer key for the puppeteer tests, default `public.punkt`.
+- `VIDI_TEST_CHROME` – path of the browser for the puppeteer tests. The Chromium that comes with puppeteer is too old to run Vidi, so an installed Chrome or Chromium is used when one is found in a usual place.
 
 The old puppeteer suite is kept in `test/puppeteer-legacy` (`npm run test_legacy`). It was written for the 2019–2020 UI and the `aleksandrshumilov` database on `vidi.swarm.gc2.io`, and does not pass against the current UI.
 

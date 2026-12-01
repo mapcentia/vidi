@@ -24,6 +24,11 @@ and this project adheres to [CalVer](https://calver.org/).
   of once for each layer in the group.
 
 ### Added
+- New config option `restoreStateOnStartup`. When `true`, the layers that were switched on, the
+  view of the map and the base layer are restored from the locally stored state when Vidi is started without an anchor
+  in the URL. An anchor or a `state` snapshot in the URL still decides, as before. The restored layers keep their
+  filters. The view of the
+  map and the base layer are stored in the state as `mapView` when the option is set.
 - The session extension checks every 60 seconds if a signed in session is still alive, both in Vidi
   and in GC2 (new endpoint `/api/session/check`). If the session is dead, the interface is reset to
   signed out and a modal tells the user. Before, a session died silently. The interval is set in

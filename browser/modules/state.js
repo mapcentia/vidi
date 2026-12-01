@@ -56,6 +56,15 @@ let activeLayersInSnapshot = false;
 
 let isApplyingState = false;
 
+// True when the view of the map is being stored in the state (the restoreStateOnStartup option)
+let isStoringMapView = false;
+
+// Updates of the stored state are done one at a time, so they don't overwrite each other
+let stateUpdateQueue = Promise.resolve();
+
+// The stored state as it was before the start up began to change it
+let startupState = null;
+
 /**
  * Returns internaly stored global state
  *
@@ -106,6 +115,26 @@ const _setInternalState = (value) => {
 
 
 /**
+ * Reads the stored state, lets the callback change it and stores it again
+ *
+ * @param {Function} callback Gets the stored state
+ *
+ * @returns {Promise}
+ */
+const _updateInternalState = (callback) => {
+    stateUpdateQueue = stateUpdateQueue.then(() => _getInternalState()).then(localState => {
+        if (`modules` in localState === false || !localState.modules) {
+            localState.modules = {};
+        }
+        callback(localState);
+        return _setInternalState(localState);
+    }).catch(error => {
+        console.error(error);
+    });
+    return stateUpdateQueue;
+};
+
+/**
  *
  * @type {{set: module.exports.set, init: module.exports.init}}
  */
@@ -144,6 +173,7 @@ module.exports = {
      */
     init: function () {
         _self = this;
+        _self.getStartupState();
         /**
          * Creates promise
          *
@@ -214,6 +244,7 @@ module.exports = {
                 hashArr = hash.replace("#", "").split("/");
 
                 const setLayers = (hash = true) => {
+                    _self.storeMapView();
                     let layersToActivate = [];
                     let baseLayerId = false;
                     if (hash) {
@@ -262,16 +293,24 @@ module.exports = {
                             setLayers();
                         } else {
                             let layersToActivate = [];
-                            // Set base layer to the first added one
-                            setBaseLayer.init(baseLayer.getAvailableBaseLayers()[0].id);
+                            // Set base layer to the stored one (restoreStateOnStartup), or to the first added one
+                            _self.getStoredBaseLayer().then(storedBaseLayerId => {
+                                setBaseLayer.init(storedBaseLayerId ? storedBaseLayerId : baseLayer.getAvailableBaseLayers()[0].id);
+                            });
 
                             if (!utils.parseZoomCenter(window.vidiConfig?.initZoomCenter)) {
-                                const extent = setting.getExtent();
-                                if (extent !== null) {
-                                    cloud.get().zoomToExtent(extent);
-                                } else {
-                                    cloud.get().zoomToExtent();
-                                }
+                                _self.applyStoredMapView().then(applied => {
+                                    if (!applied) {
+                                        const extent = setting.getExtent();
+                                        if (extent !== null) {
+                                            cloud.get().zoomToExtent(extent);
+                                        } else {
+                                            cloud.get().zoomToExtent();
+                                        }
+                                    }
+                                });
+                            } else {
+                                _self.storeMapView();
                             }
                             // If initialFilter is set, when Fast Init is disabled. We need to activate layers from config.activeLayers
                             if (!urlVars.state && urlVars.initialFilter) {
@@ -572,7 +611,10 @@ module.exports = {
                                 console.log("Active layers in snapshot");
                                 activeLayersInSnapshot = true;
                             }
-                            this.applyState(state.snapshot).then(initResolve).catch((error) => {
+                            this.applyState(state.snapshot).then(() => {
+                                _self.storeMapView();
+                                initResolve();
+                            }).catch((error) => {
                                 console.error(error)
                             });
                         } else {
@@ -811,11 +853,7 @@ module.exports = {
      */
     listenAny: (eventName, updatedModules = []) => {
         backboneEvents.get().on(eventName, () => {
-            _getInternalState().then(localState => {
-                if (`modules` in localState === false || !localState.modules) {
-                    localState.modules = {};
-                }
-
+            _updateInternalState(localState => {
                 if (updatedModules.length === 0) {
                     for (let name in listened) {
                         localState.modules[name] = listened[name].getState();
@@ -827,10 +865,6 @@ module.exports = {
                         }
                     }
                 }
-
-                _setInternalState(localState);
-            }).catch(error => {
-                console.error(error);
             });
         });
     },
@@ -859,16 +893,106 @@ module.exports = {
             throw new Error(`Module or extension has to implement getState() and applyState() methods in order to support state`);
         }
 
-        _getInternalState().then(localState => {
-            if (`modules` in localState === false || !localState.modules) {
-                localState.modules = {};
-            }
-
+        _updateInternalState(localState => {
             localState.modules[name] = listened[name].getState();
-            _setInternalState(localState);
+        });
+    },
+
+    /**
+     * Returns the stored state as it was when Vidi started. The modules store their state
+     * during start up, so the stored state no longer tells what was left by the last visit.
+     *
+     * @returns {Promise}
+     */
+    getStartupState: () => {
+        if (startupState === null) {
+            startupState = _getInternalState();
+        }
+        return startupState;
+    },
+
+    /**
+     * Tells if active layers and the view of the map are restored from the stored state at start up
+     *
+     * @returns {Boolean}
+     */
+    restoresOnStartup: () => {
+        return window.vidiConfig?.restoreStateOnStartup === true && !urlVars.state;
+    },
+
+    /**
+     * Sets the view of the map to the one in the stored state, if the restoreStateOnStartup
+     * option is set and a view is stored. Afterwards the view is stored each time it changes.
+     *
+     * @returns {Promise<Boolean>} True if a stored view was applied
+     */
+    applyStoredMapView: () => {
+        if (!_self.restoresOnStartup()) {
+            return Promise.resolve(false);
+        }
+        return _self.getStartupState().then(localState => {
+            const view = localState?.mapView;
+            const applied = !!(view && view.x && view.y && view.zoom);
+            if (applied) {
+                cloud.get().map.setView(new L.LatLng(parseFloat(view.y), parseFloat(view.x)), parseInt(view.zoom), {animate: false});
+            }
+            _self.storeMapView();
+            return applied;
         }).catch(error => {
             console.error(error);
+            _self.storeMapView();
+            return false;
         });
+    },
+
+    /**
+     * Returns the id of the base layer in the stored state, if the restoreStateOnStartup
+     * option is set and the base layer is still available
+     *
+     * @returns {Promise<String|Boolean>}
+     */
+    getStoredBaseLayer: () => {
+        if (!_self.restoresOnStartup()) {
+            return Promise.resolve(false);
+        }
+        return _self.getStartupState().then(localState => {
+            const id = localState?.mapView?.baseLayer;
+            return (id && baseLayer.getAvailableBaseLayers().some(e => e.id === id)) ? id : false;
+        }).catch(error => {
+            console.error(error);
+            return false;
+        });
+    },
+
+    /**
+     * Starts storing the view of the map in the state each time it changes.
+     * Must not be called before a stored view is applied, because the map moves during start up.
+     */
+    storeMapView: () => {
+        if (isStoringMapView || window.vidiConfig?.restoreStateOnStartup !== true) {
+            return;
+        }
+        isStoringMapView = true;
+        let timer;
+        const store = () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+                const center = cloud.get().map.getCenter();
+                _updateInternalState(localState => {
+                    localState.mapView = {
+                        baseLayer: cloud.get().getBaseLayerName(),
+                        zoom: cloud.get().map.getZoom().toString(),
+                        x: (Math.round(center.lng * 10000) / 10000).toString(),
+                        y: (Math.round(center.lat * 10000) / 10000).toString()
+                    };
+                });
+            }, 300);
+        };
+        cloud.get().map.on(`moveend`, store);
+        // The base layer is stored when it is switched and not when it is done loading, so a switch right
+        // before the page is closed isn't lost
+        backboneEvents.get().on(`changed:setBaselayer doneLoading:setBaselayer`, store);
+        store();
     },
 
     resetStore: () => {

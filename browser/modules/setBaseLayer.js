@@ -193,6 +193,7 @@ module.exports = module.exports = {
             });
             baseLayer.redraw(str);
             pushState.init();
+            backboneEvents.get().trigger("changed:setBaselayer", str);
             resolve();
         });
     },

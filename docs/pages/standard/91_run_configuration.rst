@@ -757,6 +757,20 @@ Angiver om den første/øverste gruppe i lagtræet skal være foldet ud fra star
     "expandFirstInLayerTree": false
 
 
+.. _configjs_restorestateonstartup:
+
+restoreStateOnStartup
+*****************************************************************
+
+Angiver om tændte lag, kortets udsnit og baggrundskortet skal genskabes fra sidste besøg, når Vidi startes uden et anker i URL'en (fx ``/app/mydb/public/``). Lagene beholder de filtre, de havde. Tilstanden gemmes lokalt i browseren.
+
+Er der et anker i URL'en, styrer det som hidtil lag, udsnit og baggrundskort, og et snapshot i URL'en (``state``) har også forrang. Første gang, hvor der ikke er gemt noget, bruges ``activeLayers`` og standardudsnittet. Er :ref:`initZoomCenter<configjs_initzoomcenter>` sat, genskabes udsnittet ikke.
+
+.. code-block:: json
+
+    "restoreStateOnStartup": false
+
+
 .. _configjs_infocallback:
 
 infoCallback
