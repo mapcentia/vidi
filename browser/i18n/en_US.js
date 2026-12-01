@@ -499,6 +499,8 @@ module.exports = {
         "Wrong user name or password": "Wrong user name or password",
         "Signed in as": "Signed in as",
         "Not signed in": "Not signed in",
+        "You have been signed out": "You have been signed out",
+        "Your session has expired. Sign in again to continue.": "Your session has expired. Sign in again to continue.",
         "Sign out": "Sign out",
         "No geometry": "No geometry",
         "The layer has rows without geometry, which are not shown in the map. Open the table of the layer to see them.": "The layer has rows without geometry, which are not shown in the map. Open the table of the layer to see them."

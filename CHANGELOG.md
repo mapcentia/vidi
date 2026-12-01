@@ -24,6 +24,10 @@ and this project adheres to [CalVer](https://calver.org/).
   of once for each layer in the group.
 
 ### Added
+- The session extension checks every 60 seconds if a signed in session is still alive, both in Vidi
+  and in GC2 (new endpoint `/api/session/check`). If the session is dead, the interface is reset to
+  signed out and a modal tells the user. Before, a session died silently. The interval is set in
+  seconds with `extensionConfig.session.checkInterval`; `0` turns the check off.
 - The text in the filter above the layer tree is stored in the state (`treeFilter` in the state of
   `layerTree`), so it is restored when the page is reloaded and is part of state snapshots. A rebuild
   of the tree no longer drops the filter while the text stays in the input.

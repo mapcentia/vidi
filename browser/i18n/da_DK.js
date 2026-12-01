@@ -498,6 +498,8 @@ module.exports = {
         "Wrong user name or password": "Forkert brugernavn eller kodeord",
         "Signed in as": "Logget ind som",
         "Not signed in": "Ikke logget ind",
+        "You have been signed out": "Du er blevet logget ud",
+        "Your session has expired. Sign in again to continue.": "Din session er udløbet. Log ind igen for at fortsætte.",
         "Sign out": "Log ud",
         "No geometry": "Ingen geometri",
         "The layer has rows without geometry, which are not shown in the map. Open the table of the layer to see them.": "Laget har rækker uden geometri, som ikke vises i kortet. Tænd lagets tabel for at se dem."

@@ -93,6 +93,10 @@ let urlsIgnoredForCaching = [{
     regExp: true,
     requested: '/api/sql/nocache/'
 }, {
+    // A cached answer could sign the user out, or hide that the session is dead
+    regExp: true,
+    requested: '/api/session/check'
+}, {
     regExp: true,
     requested: 'bam.nr-data.net'
 }, {

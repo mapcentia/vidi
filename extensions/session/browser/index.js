@@ -18,6 +18,92 @@ let exId = `login-modal-body`;
 const React = require("react");
 const {createRoot} = require("react-dom/client");
 let authWin;
+const config = require('../../../config/config.js');
+
+// Seconds between checks of whether the session is still alive. 0 turns the check off
+const CHECK_INTERVAL = config?.extensionConfig?.session?.checkInterval ?? 60;
+const EXPIRED_MODAL_ID = `session-expired-modal`;
+let checkTimer = null;
+
+/**
+ * Starts checking if the session is still alive
+ */
+const startSessionCheck = (parent) => {
+    stopSessionCheck();
+    if (!(CHECK_INTERVAL > 0)) {
+        return;
+    }
+    checkTimer = setInterval(() => {
+        fetch("/api/session/check").then(response => response.ok ? response.json() : null).then(data => {
+            // No answer or an error is not taken as a dead session
+            if (data && data.authenticated === false && checkTimer !== null) {
+                sessionExpired(parent);
+            }
+        }).catch(() => {
+        });
+    }, CHECK_INTERVAL * 1000);
+};
+
+const stopSessionCheck = () => {
+    if (checkTimer !== null) {
+        clearInterval(checkTimer);
+        checkTimer = null;
+    }
+};
+
+/**
+ * Sets the interface to the signed out state
+ */
+const setSignedOut = (parent) => {
+    stopSessionCheck();
+    localStorage.removeItem('gc2_tokens')
+    backboneEvents.get().trigger(`session:authChange`, false);
+    if (sessionInstance) {
+        sessionInstance.setState({
+            statusText: __("Not signed in"),
+            alertClass: "info",
+            btnText: __("Sign in"),
+            auth: false
+        });
+    }
+    $(".gc2-session-lock").hide();
+    $(".gc2-session-unlock").show();
+    $(".gc2-session-btn-text").html(__("Sign in"))
+    userName = null;
+    properties = null;
+    parent.update();
+};
+
+/**
+ * The session died without the user signing out: reset the interface and tell the user
+ */
+const sessionExpired = (parent) => {
+    setSignedOut(parent);
+    let el = document.getElementById(EXPIRED_MODAL_ID);
+    if (!el) {
+        document.body.insertAdjacentHTML('beforeend', `
+            <div class="modal fade" id="${EXPIRED_MODAL_ID}" tabindex="-1" aria-labelledby="${EXPIRED_MODAL_ID}-label" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered">
+                    <div class="modal-content">
+                        <div class="modal-header">
+                            <h5 class="modal-title" id="${EXPIRED_MODAL_ID}-label">${__("You have been signed out")}</h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="${__("Close")}"></button>
+                        </div>
+                        <div class="modal-body">${__("Your session has expired. Sign in again to continue.")}</div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">${__("Close")}</button>
+                        </div>
+                    </div>
+                </div>
+            </div>`);
+        el = document.getElementById(EXPIRED_MODAL_ID);
+    }
+    try {
+        bootstrap.Modal.getOrCreateInstance(el).show();
+    } catch (e) {
+        console.warn("Session expired modal could not be shown");
+    }
+};
 
 /**
  *
@@ -48,6 +134,7 @@ module.exports = {
                 userName = data.screen_name;
                 properties = data.properties;
                 parent.update();
+                startSessionCheck(parent);
                 if (authWin) {
                     authWin.close();
                 }
@@ -118,19 +205,7 @@ module.exports = {
                         url: "/api/session/stop",
                         type: "GET",
                         success: function () {
-                            localStorage.removeItem('gc2_tokens')
-
-                            backboneEvents.get().trigger(`session:authChange`, false);
-
-                            me.setState({statusText: __("Not signed in")});
-                            me.setState({alertClass: "info"});
-                            me.setState({btnText: __("Sign in")});
-                            me.setState({auth: false});
-                            $(".gc2-session-lock").hide();
-                            $(".gc2-session-unlock").show();
-                            $(".gc2-session-btn-text").html(__("Sign in"))
-                            userName = null;
-                            parent.update();
+                            setSignedOut(parent);
                             if (window?.gc2Options?.openIdConfig?.logoutUri) {
                                 authWin = utils.popupCenter(window.gc2Options.openIdConfig.logoutUri + '?client_id=', 600, 800, "Sign out");
                             } else {
@@ -164,6 +239,7 @@ module.exports = {
                             userName = data.status.screen_name;
                             properties = data.status.properties;
                             $(".gc2-session-btn-text").html(userName);
+                            startSessionCheck(parent);
                             // True if auto login happens. When reload meta
                             if (data?.screen_name && data?.status?.authenticated) {
                                 // Wait for layer tree to be built before reloading

@@ -175,5 +175,41 @@ router.get('/api/session/status', function (req, response) {
     }
 });
 
+/**
+ * Tells if the session is still alive. A session is dead if the Vidi session is gone
+ * or if GC2 no longer knows the session it was started with.
+ */
+router.get('/api/session/check', function (req, response) {
+    response.header('Cache-Control', 'no-cache, no-store, must-revalidate');
+    if (!req?.session?.gc2SessionId) {
+        response.status(200).send({success: true, authenticated: false});
+        return;
+    }
+    request({
+        method: 'GET',
+        uri: config.gc2.host + "/api/v2/session",
+        headers: {Cookie: "PHPSESSID=" + req.session.gc2SessionId},
+        timeout: 10000
+    }, function (err, res, body) {
+        let data;
+        try {
+            data = JSON.parse(body);
+        } catch (e) {
+            data = null;
+        }
+        // Only a clear answer from GC2 ends the session. If GC2 can't be reached
+        // or answers with something else, the session is left as it is.
+        if (!err && res.statusCode === 200 && data?.data?.session === false) {
+            console.log("Session is no longer active in GC2");
+            req.session.destroy(function () {
+                response.cookie('connect.gc2', '', {maxAge: 1})
+                response.status(200).send({success: true, authenticated: false});
+            });
+        } else {
+            response.status(200).send({success: true, authenticated: true});
+        }
+    });
+});
+
 
 module.exports = router;
