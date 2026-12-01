@@ -1,0 +1,7 @@
+# Laid over docker/test/docker-compose.yml of geocloud2 by test/gc2/run.sh. GC2's own test environment
+# publishes no ports; Vidi runs on the host and has to reach the web server.
+
+services:
+  gc2:
+    ports:
+      - "127.0.0.1:${VIDI_TEST_REAL_GC2_PORT:-8098}:80"

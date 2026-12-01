@@ -25,6 +25,8 @@ const getChromePath = () => [
 // against that Vidi instead, backed by a GC2 that holds the test database (VIDI_TEST_DATABASE).
 const BASE_URL = (process.env.VIDI_TEST_URL || `http://127.0.0.1:3000`).replace(/\/$/, ``);
 const DATABASE = process.env.VIDI_TEST_DATABASE || `mydb`;
+// Password of the user the API tests log in as. A real GC2 doesn't accept the default as a new password.
+const PASSWORD = process.env.VIDI_TEST_PASSWORD || `hawk2000`;
 const PAGE_URL = `${BASE_URL}/app/${DATABASE}/public/#osm/13/39.2963/-6.8335/`;
 
 module.exports = {
@@ -32,6 +34,7 @@ module.exports = {
     // Base instance URL
     PAGE_URL_BASE: `${BASE_URL}/`,
     DATABASE,
+    PASSWORD,
     // True when the tests run against the fake GC2 (test/fake-gc2), which can't run SQL or draw real maps
     USES_FAKE_GC2: process.env.VIDI_TEST_FAKE_GC2 === `true`,
     // Vidi instance with default template

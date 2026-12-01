@@ -29,7 +29,23 @@ What it does not do:
 - SQL is only answered for the plain selects Vidi sends for vector layers. `crossMultiSelect.test.js` clicks on real features and is skipped.
 - Base layers come from `config/config.js` and from the internet as always, and Vidi itself uses the rest of `config/config.js` (extensions, Redis).
 
-To run the tests against a real GC2 instead, start a Vidi that uses it and set `VIDI_TEST_URL`. Then nothing is started, and `VIDI_TEST_LAYER` must name a layer that exists there:
+### A real, clean GC2
+
+`npm run test:gc2` (`test/gc2/run.sh`) runs the API and puppeteer suites against a real GC2 instead of the fake one. It starts the throw-away test environment of geocloud2 (`docker/test` in that repo) with the web server on port 8098, creates the user `mydb` and the same layers as the fake GC2 has through GC2's API (`test/gc2/seed.js`), runs the tests with a Vidi that is pointed at it, and removes the containers. A run takes about six minutes.
+
+```
+npm run test:gc2                                        # API and puppeteer suites
+test/gc2/run.sh test/puppeteer/smoke.test.js            # only the given test files
+test/gc2/run.sh --keep                                  # leave the containers running afterwards
+```
+
+It needs Docker, a checkout of geocloud2 next to this repo (or `GC2_DIR`) with `app/vendor` installed, and the images its test environment uses (see `docker/test/README.md` there). The geocloud2 checkout is not changed: `test/gc2/docker-compose.yml` is laid over its compose file to publish the port. GC2 doesn't accept `hawk2000` as a new password, so the script makes one for the run and hands it to the API tests in `VIDI_TEST_PASSWORD`.
+
+Here `crossMultiSelect.test.js` is run and not skipped, and the answers come from GC2 itself, so this run is the check that the fake GC2 still matches the real one.
+
+### An existing Vidi and GC2
+
+To run the tests against a Vidi that is already running with its own GC2, set `VIDI_TEST_URL`. Then nothing is started, and `VIDI_TEST_LAYER` must name a layer that exists there:
 
 ```
 VIDI_TEST_URL=http://127.0.0.1:3000 VIDI_TEST_LAYER=public.my_layer npm test
@@ -45,6 +61,8 @@ Settings (environment variables):
 
 - `VIDI_TEST_URL` – base URL of a running Vidi to test instead of starting one on the fake GC2. Without `test/setup.js` on the command line the default is `http://127.0.0.1:3000`.
 - `VIDI_TEST_PORT`, `VIDI_TEST_GC2_PORT` – ports of the Vidi and the fake GC2 that are started, default 3099 and 3098.
+- `VIDI_TEST_GC2_URL` – a GC2 for the Vidi that is started to use instead of the fake one. Set by `test/gc2/run.sh`.
+- `VIDI_TEST_PASSWORD` – password of the user `mydb` in the API tests, default `hawk2000`.
 - `VIDI_TEST_DATABASE` – database for the puppeteer tests, default `mydb`.
 - `VIDI_TEST_LAYER` – layer key for the puppeteer tests, default `public.punkt`.
 - `VIDI_TEST_CHROME` – path of the browser for the puppeteer tests. The Chromium that comes with puppeteer is too old to run Vidi, so an installed Chrome or Chromium is used when one is found in a usual place.

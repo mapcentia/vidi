@@ -49,7 +49,7 @@ describe('State snapshot management API', () => {
             json: true,
             body: {
                 "database": "mydb",
-                "password": "hawk2000",
+                "password": helpers.PASSWORD,
                 "schema": "public",
                 "user": "mydb"
             }

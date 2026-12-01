@@ -3,7 +3,9 @@
  * Both are stopped when the tests are done. The file must come before the test files on the command line of
  * mocha, because it tells the helpers where Vidi is.
  *
- * With VIDI_TEST_URL set nothing is started, and the tests run against that Vidi and the GC2 behind it.
+ * With VIDI_TEST_GC2_URL set the fake GC2 is not started, and the Vidi that is started uses the GC2 at that
+ * URL (see test/gc2/run.sh, which starts a clean one). With VIDI_TEST_URL set nothing is started, and the
+ * tests run against that Vidi and the GC2 behind it.
  *
  * Settings (environment variables):
  *   VIDI_TEST_PORT      port of the Vidi that is started, default 3099
@@ -27,7 +29,9 @@ if (startsServers) {
     // The helpers read this when they are loaded, which is after this file
     process.env.VIDI_TEST_URL = `http://127.0.0.1:${VIDI_PORT}`;
     // Tests that need a real GC2 look at this and skip
-    process.env.VIDI_TEST_FAKE_GC2 = `true`;
+    if (!process.env.VIDI_TEST_GC2_URL) {
+        process.env.VIDI_TEST_FAKE_GC2 = `true`;
+    }
 }
 
 const helpers = require(`./helpers`);
@@ -65,10 +69,14 @@ if (startsServers) {
         if (!fs.existsSync(path.join(ROOT, `public`, `js`, `bundle.js`))) {
             throw new Error(`Vidi is not built. Run "npm run build" before the tests.`);
         }
-        gc2Server = await fakeGc2.start(GC2_PORT);
+        let gc2Url = process.env.VIDI_TEST_GC2_URL;
+        if (!gc2Url) {
+            gc2Server = await fakeGc2.start(GC2_PORT);
+            gc2Url = `http://127.0.0.1:${GC2_PORT}`;
+        }
 
         const log = fs.openSync(LOG_FILE, `w`);
-        const env = {...process.env, PORT: VIDI_PORT.toString(), GC2_HOST_OVERRIDE: `http://127.0.0.1:${GC2_PORT}`};
+        const env = {...process.env, PORT: VIDI_PORT.toString(), GC2_HOST_OVERRIDE: gc2Url.replace(/\/$/, ``)};
         // Vidi takes screenshots with its own browser, which has to be a current one too
         if (!env.PUPPETEER_EXECUTABLE_PATH && helpers.getChromePath()) {
             env.PUPPETEER_EXECUTABLE_PATH = helpers.getChromePath();
