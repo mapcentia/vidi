@@ -80,6 +80,15 @@ let filterComp = {};
 let lastFilter;
 let utils;
 let recreateStores = true;
+
+// The state that was given before the tree was built (see activateLayersBeforeTree())
+let stateBeforeTree = false;
+
+// The layers that could not be switched on before the tree was built, like virtual layers
+let layersToSwitchOnAfterTree = [];
+
+// The listeners for events of the layers on the map are registered once
+let layerEventsAreRegistered = false;
 let moduleState = {
     isReady: false,
     wasBuilt: false,
@@ -852,6 +861,202 @@ module.exports = {
     },
 
     /**
+     * Registers the listeners for events of the layers on the map: opacity, if the layer has data in the
+     * view and errors. It's done once, and before any layer is switched on, which can be before the tree
+     * is built.
+     */
+    registerLayerEvents: () => {
+        if (layerEventsAreRegistered) {
+            return;
+        }
+        layerEventsAreRegistered = true;
+
+        /**
+         * Opacity settings needs to be applied when layer is loaded. As layer loading takes some
+         * time, the application of opacity setting has to be postponed as well. The setLayerOpacityRequests
+         * contains opacity settings for layers and is cleaned up on every run.
+         */
+        backboneEvents.get().on(`doneLoading:layers`, layerKey => {
+            for (let i = (moduleState.setLayerOpacityRequests.length - 1); i >= 0; i--) {
+                let item = moduleState.setLayerOpacityRequests[i];
+                if (item.layerKey === layerKey) {
+                    layerTreeUtils.applyOpacityToLayer(item.opacity, layerKey, cloud, backboneEvents);
+                    if (i >= 1) {
+                        for (let j = (i - 1); j >= 0; j--) {
+                            let subItem = moduleState.setLayerOpacityRequests[j];
+                            if (subItem.layerKey === layerKey) {
+                                // Remove irrelevant opacity settings
+                                moduleState.setLayerOpacityRequests.splice(j, 1);
+                            }
+                        }
+                    }
+
+                    break;
+                }
+            }
+        });
+
+        /**
+         * Listening to event that indicates if viewport tiles of specific layer contain any data
+         * Legend for layer will be hidden if it doesn't contain data.
+         */
+        backboneEvents.get().on(`tileLayerVisibility:layers`, (data) => {
+            moduleState.tileContentCache[data.id] = data.dataIsVisible;
+            $(`[data-gc2-layer-key^="${data.id}."]`).find(`.js-tiles-contain-data`).css(`display`, (data.dataIsVisible ? `inline` : `none`));
+            if (data.shouldLegendReact) {
+                const poll = (d) => {
+                    let clone = JSON.parse(JSON.stringify(d));
+                    const s = `#legend [data-gc2-id^="${clone.id}"]`;
+                    let e = document.querySelector(s);
+                    if (e) {
+                        const p = e.parentElement.parentElement.parentElement;
+                        p.style.setProperty(`display`, (clone.dataIsVisible ? `inline` : `none`));
+                    } else {
+                        setTimeout(() => poll(clone), 100)
+                    }
+                };
+                poll.bind(this, data)();
+            }
+        });
+
+        /**
+         * Listening to an event that indicates if a layer has an error (an invalid image)
+         * Display error icon in layertree
+         */
+        backboneEvents.get().on(`tileLayerError:layers`, (data) => {
+            moduleState.tileError[data.id] = data.error;
+            $(`[data-gc2-layer-key^="${data.id}."]`).find(`.js-tiles-error`).css(`display`, (data.error ? `inline` : `none`));
+        });
+    },
+
+    /**
+     * Creates the stores a layer needs to be shown as vector, vector tiles or WebGL, with the
+     * dynamic load setting and the style functions it has
+     *
+     * @param {Object}  layer          Meta data of the layer
+     * @param {Boolean} isVirtualGroup True if the layer is a virtual one
+     */
+    createStoresForLayer: (layer, isVirtualGroup = false) => {
+        let layerKey = layer.f_table_schema + "." + layer.f_table_name;
+    let {isVectorLayer, isVectorTileLayer, isWebGLLayer} = layerTreeUtils.getPossibleLayerTypes(layer);
+    let parsedMeta = false;
+    if (layer.meta) {
+        parsedMeta = _self.parseLayerMeta(layer);
+    }
+
+    if (isVectorLayer) {
+        // Filling up default dynamic load values if they are absent
+        if (layerKey in moduleState.dynamicLoad === false || [true, false].indexOf(moduleState.dynamicLoad[layerKey]) === -1) {
+            if (`load_strategy` in parsedMeta && parsedMeta.load_strategy) {
+                if (parsedMeta.load_strategy === `d`) {
+                    moduleState.dynamicLoad[layerKey] = true;
+                } else if (parsedMeta.load_strategy === `s`) {
+                    moduleState.dynamicLoad[layerKey] = false;
+                } else {
+                    console.warn(`Invalid default dynamic load value "${parsedMeta.load_strategy}" for layer ${layerKey}`);
+                }
+            }
+        }
+        let pointToLayerFn = moduleState.vectorStyles?.[layerKey]?.pointToLayerFn ? moduleState.vectorStyles[layerKey].pointToLayerFn : parsedMeta.point_to_layer && parsedMeta.point_to_layer !== "" ? parsedMeta.point_to_layer : null;
+        if (pointToLayerFn && pointToLayerFn !== '') {
+            try {
+                let func = Function('"use strict";return (' + pointToLayerFn + ')')();
+                _self.setPointToLayer(LAYER.VECTOR + ':' + layerKey, func);
+            } catch (e) {
+                console.error("Error in point-to-layer function for: " + layerKey);
+            }
+        } else {
+            _self.setPointToLayer(LAYER.VECTOR + ':' + layerKey, null);
+        }
+        let vectorStyleFn = moduleState.vectorStyles?.[layerKey]?.styleFn && moduleState.vectorStyles[layerKey].styleFn !== '' ? moduleState.vectorStyles[layerKey].styleFn : parsedMeta.vector_style && parsedMeta.vector_style !== "" ? parsedMeta.vector_style : null;
+        if (vectorStyleFn) {
+            try {
+                let func = Function('"use strict";return (' + vectorStyleFn + ')')();
+                _self.setStyle(LAYER.VECTOR + ':' + layerKey, func);
+            } catch (e) {
+                console.error("Error in style function for: " + layerKey);
+            }
+        } else {
+            _self.setStyle(LAYER.VECTOR + ':' + layerKey, null);
+        }
+
+        _self.createStore(layer, isVirtualGroup);
+    }
+
+    if (isVectorTileLayer) {
+        _self.createStore(layer, false, true);
+    }
+
+    if (isWebGLLayer) {
+        _self.createWebGLStore(layer);
+    }
+    },
+
+    /**
+     * Switches layers on before the tree is built. It's used at start up, where the map is shown before
+     * meta data of the schemata is fetched. Meta data is fetched for just these layers, which is much faster,
+     * and the layers get the filters, labels, opacity and styles of the state. The tree is built later,
+     * when all meta data is there, and picks up the layers that are on the map.
+     *
+     * @param {Object} state State of the layer tree, with the layers to switch on in activeLayers
+     *
+     * @returns {Promise<Array>} The layers that were switched on
+     */
+    activateLayersBeforeTree: (state) => {
+        const activeLayers = Array.isArray(state?.activeLayers) ? array_unique(state.activeLayers) : [];
+        if (activeLayers.length === 0) {
+            return Promise.resolve([]);
+        }
+        _self.registerLayerEvents();
+        // The order of the tree, virtual layers and the like can't be applied before the tree is built. They
+        // are kept for then, because the stored state is overwritten in the meantime.
+        stateBeforeTree = state;
+        if (state.order && layerSortingInstance.validateOrderObject(state.order)) {
+            moduleState.layerTreeOrder = state.order;
+        }
+        // The same settings as create() takes from a forced state
+        [`opacitySettings`, `predefinedFilters`, `arbitraryFilters`, `labelSettings`, `dynamicLoad`, `editorFilters`, `editorFiltersActive`, `vectorStyles`].forEach(key => {
+            if (state[key] && typeof state[key] === `object`) {
+                moduleState[key] = state[key];
+            }
+        });
+        [`dynamicLoad`, `labelSettings`].forEach(setting => {
+            for (let key in moduleState[setting]) {
+                moduleState[setting][key] = (moduleState[setting][key] === `true` || moduleState[setting][key] === true);
+            }
+        });
+        // Virtual layers have no meta data to fetch. Theirs is made when the tree is built
+        const keysToFetch = array_unique(activeLayers.map(layerName => layerTreeUtils.stripPrefix(layerName))).filter(key => key.indexOf(VIRTUAL_LAYERS_SCHEMA + `.`) !== 0);
+        return (keysToFetch.length > 0 ? meta.init(keysToFetch.join(`,`), true, true) : Promise.resolve()).catch(() => {
+            return false;
+        }).then(() => {
+            let switched = [];
+            let promises = [];
+            activeLayers.forEach(layerName => {
+                const layer = meta.getMetaByKey(layerTreeUtils.stripPrefix(layerName), false);
+                // Layers without meta data are left for when the tree is built
+                if (layer) {
+                    _self.createStoresForLayer(layer);
+                    switched.push(layerName);
+                    promises.push(switchLayer.init(layerName, true, true));
+                } else {
+                    layersToSwitchOnAfterTree.push(layerName);
+                }
+            });
+            return Promise.all(promises).then(() => {
+                if (switched.length > 0) {
+                    if (!urlparser.urlVars.k) {
+                        legend.init().catch(() => {
+                        });
+                    }
+                    backboneEvents.get().trigger(`${MODULE_NAME}:activeLayersChange`);
+                }
+                return switched;
+            });
+        });
+    },
+
+    /**
      * Applies externally provided state
      * @param newState
      * @param dt
@@ -926,6 +1131,34 @@ module.exports = {
         } else if (newState.order && newState.order === 'false') {
             newState.order = false;
         }
+        // At start up a state can be applied before meta data is fetched. Then there is nothing to build a
+        // tree of yet, so just the layers are switched on. The tree is built when meta data is there.
+        if (!dt && !moduleState.wasBuilt && meta.getMetaData().data.length === 0) {
+            return _self.activateLayersBeforeTree(newState);
+        }
+        // The first tree is built with what the state given before the tree had of settings for the tree itself
+        if (stateBeforeTree) {
+            [`order`, `virtualLayers`, `layersOfflineMode`, `treeFilter`, `fitBoundsActiveOnLayers`].forEach(key => {
+                if (key in stateBeforeTree) {
+                    newState[key] = stateBeforeTree[key];
+                }
+            });
+            stateBeforeTree = false;
+            const layersToSwitchOn = layersToSwitchOnAfterTree;
+            layersToSwitchOnAfterTree = [];
+            if (layersToSwitchOn.length > 0) {
+                return _self.create(newState, [], false, null, dt).then(result => {
+                    return Promise.all(layersToSwitchOn.map(layerName => switchLayer.init(layerName, true, true))).then(() => {
+                        if (!urlparser.urlVars.k) {
+                            legend.init().catch(() => {
+                            });
+                        }
+                        backboneEvents.get().trigger(`${MODULE_NAME}:activeLayersChange`);
+                        return result;
+                    });
+                });
+            }
+        }
         return _self.create(newState, [], false, null, dt);
     },
 
@@ -957,30 +1190,7 @@ module.exports = {
         }
         treeFilter = filter;
 
-        /**
-         * Opacity settings needs to be applied when layer is loaded. As layer loading takes some
-         * time, the application of opacity setting has to be postponed as well. The setLayerOpacityRequests
-         * contains opacity settings for layers and is cleaned up on every run.
-         */
-        backboneEvents.get().on(`doneLoading:layers`, layerKey => {
-            for (let i = (moduleState.setLayerOpacityRequests.length - 1); i >= 0; i--) {
-                let item = moduleState.setLayerOpacityRequests[i];
-                if (item.layerKey === layerKey) {
-                    layerTreeUtils.applyOpacityToLayer(item.opacity, layerKey, cloud, backboneEvents);
-                    if (i >= 1) {
-                        for (let j = (i - 1); j >= 0; j--) {
-                            let subItem = moduleState.setLayerOpacityRequests[j];
-                            if (subItem.layerKey === layerKey) {
-                                // Remove irrelevant opacity settings
-                                moduleState.setLayerOpacityRequests.splice(j, 1);
-                            }
-                        }
-                    }
-
-                    break;
-                }
-            }
-        });
+        _self.registerLayerEvents();
 
         /**
          * Layers are initially loaded after the layerTree is created, so once all layers are loaded,
@@ -1009,38 +1219,6 @@ module.exports = {
             for (let key in groupsToActiveLayers) {
                 layerTreeUtils.setupLayerNumberIndicator(key, groupsToActiveLayers[key], groupsToAddedLayers[key]);
             }
-        });
-
-        /**
-         * Listening to event that indicates if viewport tiles of specific layer contain any data
-         * Legend for layer will be hidden if it doesn't contain data.
-         */
-        backboneEvents.get().on(`tileLayerVisibility:layers`, (data) => {
-            moduleState.tileContentCache[data.id] = data.dataIsVisible;
-            $(`[data-gc2-layer-key^="${data.id}."]`).find(`.js-tiles-contain-data`).css(`display`, (data.dataIsVisible ? `inline` : `none`));
-            if (data.shouldLegendReact) {
-                const poll = (d) => {
-                    let clone = JSON.parse(JSON.stringify(d));
-                    const s = `#legend [data-gc2-id^="${clone.id}"]`;
-                    let e = document.querySelector(s);
-                    if (e) {
-                        const p = e.parentElement.parentElement.parentElement;
-                        p.style.setProperty(`display`, (clone.dataIsVisible ? `inline` : `none`));
-                    } else {
-                        setTimeout(() => poll(clone), 100)
-                    }
-                };
-                poll.bind(this, data)();
-            }
-        });
-
-        /**
-         * Listening to an event that indicates if a layer has an error (an invalid image)
-         * Display error icon in layertree
-         */
-        backboneEvents.get().on(`tileLayerError:layers`, (data) => {
-            moduleState.tileError[data.id] = data.error;
-            $(`[data-gc2-layer-key^="${data.id}."]`).find(`.js-tiles-error`).css(`display`, (data.error ? `inline` : `none`));
         });
 
         /**
@@ -1318,8 +1496,16 @@ module.exports = {
 
                                         if (LOG) console.log(`${MODULE_NAME}: active layers`, activeLayers);
 
+                                        // This is called a second time if the service worker gets ready after the
+                                        // tree is built. The layers must not be switched on twice.
+                                        let treeIsFinished = false;
                                         const turnOnActiveLayersAndFinishBuilding = () => {
                                             return new Promise((localResolve, reject) => {
+                                                if (treeIsFinished) {
+                                                    localResolve();
+                                                    return;
+                                                }
+                                                treeIsFinished = true;
                                                 if (activeLayers) {
                                                     let layersAreActivatedPromises = [];
                                                     activeLayers.map(layerName => {
@@ -1396,10 +1582,9 @@ module.exports = {
                                             // Browser doesn't support service workers
                                             turnOnActiveLayersAndFinishBuilding().then(resolve);
                                         }
-                                        // When the tree is only filtered there are no layers to switch on,
-                                        // so there is nothing to wait for. Waiting made each new filter
-                                        // text queue up behind the build of the previous one.
-                                    }, isFilterRebuild ? 0 : 1000);
+                                        // There used to be a wait of one second here. Nothing depends on it,
+                                        // and it delayed the layers at every start up and each new filter text.
+                                    }, 0);
                                 });
                             }
 
@@ -3110,58 +3295,7 @@ module.exports = {
 
             localNumberOfAddedLayers++;
 
-            let {isVectorLayer, isVectorTileLayer, isWebGLLayer} = layerTreeUtils.getPossibleLayerTypes(layer);
-            let parsedMeta = false;
-            if (layer.meta) {
-                parsedMeta = _self.parseLayerMeta(layer);
-            }
-
-            if (isVectorLayer) {
-                // Filling up default dynamic load values if they are absent
-                if (layerKey in moduleState.dynamicLoad === false || [true, false].indexOf(moduleState.dynamicLoad[layerKey]) === -1) {
-                    if (`load_strategy` in parsedMeta && parsedMeta.load_strategy) {
-                        if (parsedMeta.load_strategy === `d`) {
-                            moduleState.dynamicLoad[layerKey] = true;
-                        } else if (parsedMeta.load_strategy === `s`) {
-                            moduleState.dynamicLoad[layerKey] = false;
-                        } else {
-                            console.warn(`Invalid default dynamic load value "${parsedMeta.load_strategy}" for layer ${layerKey}`);
-                        }
-                    }
-                }
-                let pointToLayerFn = moduleState.vectorStyles?.[layerKey]?.pointToLayerFn ? moduleState.vectorStyles[layerKey].pointToLayerFn : parsedMeta.point_to_layer && parsedMeta.point_to_layer !== "" ? parsedMeta.point_to_layer : null;
-                if (pointToLayerFn && pointToLayerFn !== '') {
-                    try {
-                        let func = Function('"use strict";return (' + pointToLayerFn + ')')();
-                        _self.setPointToLayer(LAYER.VECTOR + ':' + layerKey, func);
-                    } catch (e) {
-                        console.error("Error in point-to-layer function for: " + layerKey);
-                    }
-                } else {
-                    _self.setPointToLayer(LAYER.VECTOR + ':' + layerKey, null);
-                }
-                let vectorStyleFn = moduleState.vectorStyles?.[layerKey]?.styleFn && moduleState.vectorStyles[layerKey].styleFn !== '' ? moduleState.vectorStyles[layerKey].styleFn : parsedMeta.vector_style && parsedMeta.vector_style !== "" ? parsedMeta.vector_style : null;
-                if (vectorStyleFn) {
-                    try {
-                        let func = Function('"use strict";return (' + vectorStyleFn + ')')();
-                        _self.setStyle(LAYER.VECTOR + ':' + layerKey, func);
-                    } catch (e) {
-                        console.error("Error in style function for: " + layerKey);
-                    }
-                } else {
-                    _self.setStyle(LAYER.VECTOR + ':' + layerKey, null);
-                }
-
-                _self.createStore(layer, isVirtualGroup);
-            }
-
-            if (isVectorTileLayer) {
-                _self.createStore(layer, false, true);
-            }
-
-            if (isWebGLLayer) {
-                _self.createWebGLStore(layer);
-            }
+            _self.createStoresForLayer(layer, isVirtualGroup);
         });
 
         // Apply opacity to layers
@@ -4496,8 +4630,9 @@ module.exports = {
             }
         }
 
-        // A group without layers passing the filter isn't in the tree, so there is nothing to wait for
-        if (layersInGroup === 0) {
+        // A group without layers passing the filter isn't in the tree, so there is nothing to wait for.
+        // Neither is there before the tree is built, which sets the check boxes and counters itself.
+        if (layersInGroup === 0 || !moduleState.wasBuilt) {
             return;
         }
         const filterWhenCalled = treeFilter;

@@ -194,21 +194,23 @@ module.exports = {
     addMetaData: function (data) {
         metaDataLatestLoaded = data;
 
-        let numberOfLayersAdded = 0;
+        // Layers that exist already are replaced by the new ones, and the new ones keep the order they come
+        // in. Otherwise layers that were loaded one by one before their schema (the active layers at start up)
+        // would stay in front of the rest of the schema.
+        const getKey = (layerMeta) => layerMeta.f_table_schema + "." + layerMeta.f_table_name;
+        const newKeys = new Set(data.data.map(getKey));
+        const numberOfLayersBefore = metaData.data.length;
+        const addedKeys = new Set();
+        metaData.data = metaData.data.filter(existingMetaLayer => !newKeys.has(getKey(existingMetaLayer)));
+        const numberOfLayersReplaced = numberOfLayersBefore - metaData.data.length;
         data.data.map(layerMeta => {
-            let layerAlreadyExists = false;
-            metaData.data.map(existingMetaLayer => {
-                if ((existingMetaLayer.f_table_schema + existingMetaLayer.f_table_name) === (layerMeta.f_table_schema + layerMeta.f_table_name)) {
-                    layerAlreadyExists = true;
-                    return false;
-                }
-            });
-
-            if (layerAlreadyExists === false) {
-                numberOfLayersAdded++;
+            // The same layer can come more than once when both the layer and its schema are requested
+            if (!addedKeys.has(getKey(layerMeta))) {
+                addedKeys.add(getKey(layerMeta));
                 metaData.data.push(layerMeta);
             }
         });
+        let numberOfLayersAdded = addedKeys.size - numberOfLayersReplaced;
 
         for (let i = 0; i < data.data.length; i++) {
             metaDataKeys[data.data[i].f_table_schema + "." + data.data[i].f_table_name] = data.data[i];

@@ -22,6 +22,15 @@ and this project adheres to [CalVer](https://calver.org/).
   the layers shown, and clicking one only switches the layers shown on or off.
 - Switching a whole group or subgroup on or off with its check box requests the legend once instead
   of once for each layer in the group.
+- The fast start up is used when the URL has an anchor too: the map and the base layer are shown
+  before meta data is fetched and the layer tree is built. Before, a URL with an anchor waited for meta data
+  and the layer tree, which made the map appear about two seconds later. Prints (the `k` parameter) and
+  URLs with `initialFilter` or `dfi` start up as before.
+- Layers that are known at start up (from the anchor, from `activeLayers`, from `restoreStateOnStartup`
+  or from a snapshot) are switched on before meta data of the schemata is fetched. Meta data is fetched
+  for just these layers first, which is much faster than for whole schemata.
+- The layer tree no longer waits one second before it switches on the active layers and reports that it's
+  ready.
 
 ### Added
 - New config option `restoreStateOnStartup`. When `true`, the layers that were switched on, the
@@ -45,6 +54,12 @@ and this project adheres to [CalVer](https://calver.org/).
   without the header, so the whole file was downloaded (and cached) instead of the requested byte range.
 
 ### Fixed
+- The active layers were switched on twice when the service worker got ready after the layer tree was
+  built, typically on the first visit. This requested the layers twice and wrote them twice in the anchor.
+- Meta data that is fetched for single layers before their schema no longer changes the order of the
+  layers in the layer tree.
+- The layer tree registered its listeners for layer events again each time the tree was built, also for
+  each text typed in the filter. They are registered once now.
 - The counter of a group in the layer tree was wrong after switching layers on, if the group was open
   and had layers in subgroups that were not opened yet. Only the layers drawn in the tree were counted.
 - When the layer tree is filtered, the counter of a group keeps showing the number of layers shown.

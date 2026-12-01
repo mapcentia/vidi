@@ -56,6 +56,10 @@ let activeLayersInSnapshot = false;
 
 let isApplyingState = false;
 
+// The layers and the view in the anchor of the URL the application was started with
+let layersInAnchor = [];
+let viewInAnchor = false;
+
 // True when the view of the map is being stored in the state (the restoreStateOnStartup option)
 let isStoringMapView = false;
 
@@ -171,7 +175,12 @@ module.exports = {
      * @todo Most of the functionality from this method should be moved to the
      * corresponding modules and extensions
      */
-    init: function () {
+    /**
+     * @param {Boolean} fastInit True when the layer tree is built after the state is initiated. Then the base
+     *                           layer is set right away, and the layers in the anchor are left for the caller
+     *                           to switch on when the tree is ready (see getLayersInAnchor()).
+     */
+    init: function (fastInit = false) {
         _self = this;
         _self.getStartupState();
         /**
@@ -242,6 +251,8 @@ module.exports = {
                 // Reset hash. Needed if state is invoked after start up
                 hash = decodeURIComponent(window.location.hash);
                 hashArr = hash.replace("#", "").split("/");
+                viewInAnchor = !!(hashArr[1] && hashArr[2] && hashArr[3]);
+                layersInAnchor = (viewInAnchor && hashArr[4]) ? utils.removeDuplicates(hashArr[4].split(",")) : [];
 
                 const setLayers = (hash = true) => {
                     _self.storeMapView();
@@ -251,14 +262,16 @@ module.exports = {
                         $(".base-map-button").removeClass("active");
                         if (hashArr[0]) $("#" + hashArr[0]).addClass("active");
 
-                        if (hashArr[1] && hashArr[2] && hashArr[3]) {
+                        if (viewInAnchor) {
                             baseLayerId = hashArr[0];
-
-                            // Layers to activate
-                            if (hashArr[4]) {
-                                layersToActivate = utils.removeDuplicates(hashArr[4].split(","));
-                            }
+                            layersToActivate = [...layersInAnchor];
                         }
+                    }
+                    // With fast init the map is shown before the layer tree is built
+                    if (fastInit) {
+                        setBaseLayer.init(baseLayerId);
+                        initResolve();
+                        return;
                     }
                     // This is used if fastInit is not used
                     layersToActivate = utils.removeDuplicates(layersToActivate.concat(window.vidiConfig.activeLayers));
@@ -917,7 +930,26 @@ module.exports = {
      * @returns {Boolean}
      */
     restoresOnStartup: () => {
-        return window.vidiConfig?.restoreStateOnStartup === true && !urlVars.state;
+        // An anchor in the URL always has priority
+        return window.vidiConfig?.restoreStateOnStartup === true && !urlVars.state && urlparser.hash.length === 0;
+    },
+
+    /**
+     * Returns the layers in the anchor of the URL the application was started with
+     *
+     * @returns {Array}
+     */
+    getLayersInAnchor: () => {
+        return [...layersInAnchor];
+    },
+
+    /**
+     * Tells if the anchor of the URL the application was started with has a view of the map
+     *
+     * @returns {Boolean}
+     */
+    hasViewInAnchor: () => {
+        return viewInAnchor;
     },
 
     /**

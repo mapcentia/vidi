@@ -37,6 +37,8 @@ const getAvailableBaseLayers = (page) => page.evaluate(() =>
 const openLayerGroupOf = async (page, layerKey) => {
     const selector = `input.js-show-layer-control[data-gc2-id="${layerKey}"]`;
     await page.click(`[href="#layer-content"]`);
+    // The map is shown before the layer tree is built, so wait for the tree
+    await page.waitForSelector(`.js-toggle-layer-panel`, {timeout: 30000});
     // Groups are rendered lazily, so open them until the layer shows up
     for (const toggle of await page.$$(`.js-toggle-layer-panel`)) {
         if (await page.$(selector)) break;

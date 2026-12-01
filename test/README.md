@@ -8,7 +8,7 @@ https://travis-ci.org/sashuk/vidi
 
 - `test/unit` – Mocha unit tests, no server needed.
 - `test/api` – HTTP tests against Vidi's API. They log in as `mydb`/`hawk2000` and use the `mydb` database. The static PNG test filters `public.planer` on `gid`.
-- `test/puppeteer` – smoke tests in headless Chromium against the current UI (`smoke.test.js`). They use a layer in the `public` schema (`public.punkt` by default). The single-tile screenshot test is skipped when no base layer has `type: "wms"` and `singleTile: true` in `config/config.js`. `restoreState.test.js` tests the `restoreStateOnStartup` option with the same layer, which must have a `gid` field and be shown as raster tiles. It needs at least two base layers.
+- `test/puppeteer` – smoke tests in headless Chromium against the current UI (`smoke.test.js`). They use a layer in the `public` schema (`public.punkt` by default). The single-tile screenshot test is skipped when no base layer has `type: "wms"` and `singleTile: true` in `config/config.js`. `restoreState.test.js` tests the `restoreStateOnStartup` option with the same layer, which must have a `gid` field and be shown as raster tiles. It needs at least two base layers. `startup.test.js` tests the start up with and without an anchor, with layers in the anchor, with `activeLayers` from a run-time configuration and with a state snapshot. It holds the request for meta data back to see what is ready before it, and the layer must be available as vector too and have data around 9.9, 57.05.
 
 Settings (environment variables):
 
