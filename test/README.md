@@ -10,12 +10,19 @@ https://travis-ci.org/sashuk/vidi
 - `test/api` – HTTP tests against Vidi's API. They log in as `mydb`/`hawk2000` and use the `mydb` database. The static PNG test filters `public.planer` on `gid`.
 - `test/puppeteer` – smoke tests in headless Chromium against the current UI (`smoke.test.js`). They use a layer in the `public` schema (`public.punkt` by default). The single-tile screenshot test is skipped when no base layer has `type: "wms"` and `singleTile: true` in `config/config.js`. `restoreState.test.js` tests the `restoreStateOnStartup` option with the same layer, which must have a `gid` field and be shown as raster tiles. It needs at least two base layers. `startup.test.js` tests the start up with and without an anchor, with layers in the anchor, with `activeLayers` from a run-time configuration and with a state snapshot. It holds the request for meta data back to see what is ready before it, and the layer must be available as vector too and have data around 9.9, 57.05.
 
+`test/puppeteer/crossMultiSelect.test.js` tests the selected style of features in the pop-up of `crossMultiSelect` for the four layer types (raster tile, vector, vector tile and WebGL). It shows the layer set with `VIDI_TEST_LAYER` as each type, which must have a geometry and no more than 5000 features. How the layer is set up in GC2 doesn't matter: the meta data is changed in the browser during the test. Vidi doesn't load in the Chromium bundled with Puppeteer 2 (it's too old), so set `PUPPETEER_EXECUTABLE_PATH` to a newer Chrome. The vector tile and WebGL tests are skipped if the browser has no WebGL 2, which MapLibre GL JS needs:
+
+```
+PUPPETEER_EXECUTABLE_PATH="/path/to/chrome" VIDI_TEST_LAYER=public.my_layer npx mocha test/puppeteer/bootstrap.js -t 100000 test/puppeteer/crossMultiSelect.test.js
+```
+
 Settings (environment variables):
 
 - `VIDI_TEST_URL` – Vidi base URL, default `http://127.0.0.1:3000`.
 - `VIDI_TEST_DATABASE` – database for the puppeteer tests, default `mydb`.
 - `VIDI_TEST_LAYER` – layer key for the puppeteer tests, default `public.punkt`.
 - `VIDI_TEST_CHROME` – path of the browser for the puppeteer tests. The Chromium that comes with puppeteer is too old to run Vidi, so an installed Chrome or Chromium is used when one is found in a usual place.
+- `PUPPETEER_EXECUTABLE_PATH` – browser to run the puppeteer tests in instead of the bundled Chromium (read by Puppeteer itself).
 
 The old puppeteer suite is kept in `test/puppeteer-legacy` (`npm run test_legacy`). It was written for the 2019–2020 UI and the `aleksandrshumilov` database on `vidi.swarm.gc2.io`, and does not pass against the current UI.
 

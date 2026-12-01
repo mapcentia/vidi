@@ -44,6 +44,7 @@ import {
     point as turfPoint
 } from '@turf/turf'
 import MetaSettingForm from "./MetaSettingForm";
+import MaplibreStyleForm from "./MaplibreStyleForm";
 import Download from './Download';
 import {getResolutions} from "../crs";
 import {createRoot} from 'react-dom/client';
@@ -58,6 +59,7 @@ let _self, meta, layers, sqlQuery, switchLayer, cloud, legend, state, backboneEv
 const {v4: uuidv4} = require('uuid');
 const React = require('react');
 import base64url from '../base64url.js';
+import {getHost} from '../maplibreLayers';
 
 const urlparser = require('./../urlparser');
 const download = require('./../download');
@@ -76,6 +78,8 @@ let APIBridgeSingletone = require('./../api-bridge');
 let layerTreeUtils = require('./utils');
 let apiBridgeInstance = false;
 let extensions = false, editor = false, qstore = [], reloadIntervals = [], vectorPopUp;
+// Leaflet layers of the selected features of WebGL layers, see createWebGLSelectionLayer()
+let webGLSelection = false;
 let filterComp = {};
 let lastFilter;
 let utils;
@@ -111,7 +115,9 @@ let moduleState = {
     editorFiltersActive: {},
     fitBoundsActiveOnLayers: {},
     labelSettings: {},
-    vectorStyles: {}
+    vectorStyles: {},
+    // Styles of the layers drawn by MapLibre (vector tile and WebGL layers), see getMaplibreStyle()
+    maplibreStyles: {}
 };
 window.moduleState = moduleState;
 let infoOffCanvas;
@@ -694,26 +700,51 @@ module.exports = {
                             hideOpacity();
                             hideLabels();
                             hideFilters();
+                            // The layer is drawn by MapLibre and can be styled in the browser
+                            if (layerIsEnabled) {
+                                $(container).find(`.js-toggle-style`).show(0);
+                            } else {
+                                hideStyleFn();
+                            }
                         }
                     } else if (desiredSetupType === LAYER.WEBGL) {
+                        // WebGL layers can be filtered and styled. The other tools are not supported.
                         hideAddFeature();
-                        hideFilters();
                         hideOfflineMode();
                         hideLoadStrategy();
                         hideTableView();
-                        hideStyleFn();
                         hideOpacity();
                         hideLabels();
                         hideSearch();
-                        hideSettingsBtn();
-                        deactivateAll();
+                        hideDownload();
+                        if (layerIsEnabled) {
+                            // Filters and style should be kept opened after setLayerState()
+                            if ($(container).attr(`data-last-layer-type`) !== desiredSetupType) {
+                                hideFilters();
+                                hideStyleFn();
+                                deactivateAll();
+                            }
+                            $(container).find('.js-settings-panel-btn').prop(`disabled`, false);
+                            $(container).find(`.js-toggle-filters`).show(0);
+                            $(container).find(`.js-toggle-style`).show(0);
+                        } else {
+                            hideFilters();
+                            hideStyleFn();
+                            hideSettingsBtn();
+                            deactivateAll();
+                        }
                     } else {
                         throw new Error(`${desiredSetupType} control setup is not supported yet`);
                     }
+                    // The style tool has a form for vector layers (style functions) and one for the layers drawn by MapLibre
+                    const drawnByMaplibre = desiredSetupType === LAYER.VECTOR_TILE || desiredSetupType === LAYER.WEBGL;
+                    $(container).find('.js-style-vector').toggle(!drawnByMaplibre);
+                    $(container).find('.js-style-maplibre').toggle(drawnByMaplibre);
+
                     _self.activeFiltersChange(layerKey)
 
                     // Open filter dialog.
-                    if (desiredSetupType === LAYER.RASTER_TILE || desiredSetupType === LAYER.VECTOR_TILE || desiredSetupType === LAYER.VECTOR) {
+                    if (desiredSetupType === LAYER.RASTER_TILE || desiredSetupType === LAYER.VECTOR_TILE || desiredSetupType === LAYER.VECTOR || desiredSetupType === LAYER.WEBGL) {
                         if (layerIsEnabled) {
                             if (parsedMeta?.default_open_tools) {
                                 try {
@@ -848,6 +879,7 @@ module.exports = {
             editorFilters: moduleState.editorFilters,
             editorFiltersActive: moduleState.editorFiltersActive,
             vectorStyles: moduleState.vectorStyles,
+            maplibreStyles: moduleState.maplibreStyles,
             treeFilter: treeFilter ? treeFilter : ""
         };
     },
@@ -1126,7 +1158,8 @@ module.exports = {
                 arbitraryFilters: {},
                 editorFilters: {},
                 editorFiltersActive: {},
-                vectorStyles: {}
+                vectorStyles: {},
+                maplibreStyles: {}
             };
         } else if (newState.order && newState.order === 'false') {
             newState.order = false;
@@ -1402,6 +1435,7 @@ module.exports = {
                                 if (forcedState.editorFilters) moduleState.editorFilters = forcedState.editorFilters;
                                 if (forcedState.editorFiltersActive) moduleState.editorFiltersActive = forcedState.editorFiltersActive;
                                 if (forcedState.vectorStyles) moduleState.vectorStyles = forcedState.vectorStyles;
+                                if (forcedState.maplibreStyles) moduleState.maplibreStyles = forcedState.maplibreStyles;
 
                                 if (LOG) console.log(`${MODULE_NAME}: layers that are not in meta`, layersThatAreNotInMeta);
 
@@ -1664,6 +1698,7 @@ module.exports = {
                 applySetting(`opacitySettings`, {});
                 applySetting(`dynamicLoad`, {});
                 applySetting(`vectorStyles`, {});
+                applySetting(`maplibreStyles`, {});
 
                 // The filter is taken from the state as it was when Vidi started, because
                 // the state is stored again during start up, before the filter is restored
@@ -2127,90 +2162,7 @@ module.exports = {
                             }
 
                             // Cross multi select enabled
-                            let coord3857 = utils.transform("EPSG:4326", "EPSG:3857", [e.latlng.lng, e.latlng.lat]);
-                            let wkt = "POINT(" + coord3857[0] + " " + coord3857[1] + ")";
-                            let intersectingFeatures = [];
-                            // Get active raster tile layers, so we can check if database should be queried
-                            let activelayers = layers.getMapLayers() ? layers.getLayers().split(",") : [];
-                            let activeTilelayers = activelayers.filter(e => {
-                                if (e.split(':').length === 1) {
-                                    const m = meta.getMetaByKey(e)
-                                    if (m?.not_querable !== true) {
-                                        return true;
-                                    }
-                                }
-                            })
-                            // Filter tiles layer without pixels
-                            activeTilelayers = activeTilelayers.filter((key) => {
-                                if (typeof moduleState.tileContentCache[key] === "boolean" && moduleState.tileContentCache[key] === true) {
-                                    return true;
-                                }
-                            })
-                            if (activeTilelayers.length > 0) {
-                                sqlQuery.init(qstore, wkt, "3857", (store) => {
-                                    setTimeout(() => {
-                                        if (store.geoJSON) {
-                                            sqlQuery.prepareDataForTableView(LAYER.VECTOR + ':' + store.key, store.geoJSON.features);
-                                            store.layer.eachLayer((layer) => {
-                                                intersectingFeatures.push({
-                                                    feature: layer.feature,
-                                                    layer: layer,
-                                                    layerKey: store.key
-                                                });
-                                            })
-                                        }
-                                        layers.decrementCountLoading("_vidi_sql_" + store.id);
-                                        backboneEvents.get().trigger("doneLoading:layers", "_vidi_sql_" + store.id);
-                                        if (layers.getCountLoading() === 0) {
-                                            _self.displayAttributesPopup(intersectingFeatures, e);
-                                        }
-                                    }, 200)
-                                }, null, [coord3857[0], coord3857[1]]);
-                            }
-                            const distance = 10 * getResolutions(window.vidiConfig.crs)[cloud.get().getZoom()];
-                            const clickFeature = turfBuffer(turfPoint([e.latlng.lng, e.latlng.lat]), distance, {units: 'meters'});
-                            let mapObj = cloud.get().map;
-                            for (let l in mapObj._layers) {
-                                let overlay = mapObj._layers[l];
-                                if (overlay._layers) {
-                                    for (let f in overlay._layers) {
-                                        if (!overlay._layers[f]?.feature?.geometry || overlay?.id?.startsWith('HL:')) {
-                                            continue;
-                                        }
-                                        let featureForChecking = overlay._layers[f];
-                                        let feature = turfFeature(featureForChecking.feature.geometry);
-                                        try {
-                                            if (turfIntersects(clickFeature, feature) && overlay.id) {
-                                                const layerId = overlay.id.split(":")[1];
-                                                try {
-                                                    const zoom = mapObj.getZoom();
-                                                    const parsedMeta = JSON.parse(meta.getMetaByKey(layerId).meta);
-                                                    const minZoom = parseInt(parsedMeta.vector_min_zoom);
-                                                    const maxZoom = parseInt(parsedMeta.vector_max_zoom);
-                                                    if (minZoom > zoom || maxZoom < zoom) {
-                                                        console.log(layerId + " is out of min/max zoom")
-                                                        continue;
-                                                    }
-                                                } catch (e) {
-                                                    console.error(e)
-                                                }
-                                                intersectingFeatures.push({
-                                                    feature: featureForChecking.feature,
-                                                    layer: featureForChecking,
-                                                    layerKey: overlay.id.split(":")[1],
-                                                    vector: true
-                                                })
-                                            }
-                                        } catch (e) {
-                                            console.log(e);
-                                        }
-                                    }
-                                }
-                            }
-                            // No active raster tile layers - open the pop-up
-                            if (activeTilelayers.length === 0) {
-                                _self.displayAttributesPopup(intersectingFeatures, e);
-                            }
+                            _self.crossMultiSelect(e);
                         });
                     }
                 },
@@ -2219,6 +2171,209 @@ module.exports = {
                 }),
                 error: layerTreeUtils.storeErrorHandler
             });
+        }
+    },
+
+    /**
+     * Shows one pop-up with the features of all layers at the clicked point, regardless of the
+     * type of the layers: vector and WebGL features are found in the browser, while raster tile
+     * and vector tile layers are queried on the server.
+     *
+     * @param {Object} e Leaflet click event
+     *
+     * @returns {void}
+     */
+    crossMultiSelect: (e) => {
+        let coord3857 = utils.transform("EPSG:4326", "EPSG:3857", [e.latlng.lng, e.latlng.lat]);
+        let wkt = "POINT(" + coord3857[0] + " " + coord3857[1] + ")";
+        let intersectingFeatures = [];
+        // Get active raster and vector tile layers, so we can check if database should be queried
+        let activelayers = layers.getMapLayers() ? layers.getLayers().split(",") : [];
+        let activeTilelayers = activelayers.filter(e => {
+            // Raster tile and vector tile layers are queried on the server
+            if (e.split(':').length === 1 || e.startsWith(LAYER.VECTOR_TILE + ':')) {
+                const m = meta.getMetaByKey(e.replace(LAYER.VECTOR_TILE + ':', ''))
+                if (m?.not_querable !== true) {
+                    return true;
+                }
+            }
+        })
+        // Filter tiles layer without pixels
+        activeTilelayers = activeTilelayers.filter((key) => {
+            if (typeof moduleState.tileContentCache[key] === "boolean" && moduleState.tileContentCache[key] === true) {
+                return true;
+            }
+        })
+        if (activeTilelayers.length > 0) {
+            sqlQuery.init(qstore, wkt, "3857", (store) => {
+                setTimeout(() => {
+                    if (store.geoJSON) {
+                        sqlQuery.prepareDataForTableView(LAYER.VECTOR + ':' + store.key, store.geoJSON.features);
+                        store.layer.eachLayer((layer) => {
+                            intersectingFeatures.push({
+                                feature: layer.feature,
+                                layer: layer,
+                                layerKey: store.key
+                            });
+                        })
+                    }
+                    layers.decrementCountLoading("_vidi_sql_" + store.id);
+                    backboneEvents.get().trigger("doneLoading:layers", "_vidi_sql_" + store.id);
+                    if (layers.getCountLoading() === 0) {
+                        _self.displayAttributesPopup(intersectingFeatures, e);
+                    }
+                }, 200)
+            }, null, [coord3857[0], coord3857[1]]);
+        }
+        const distance = 10 * getResolutions(window.vidiConfig.crs)[cloud.get().getZoom()];
+        const clickFeature = turfBuffer(turfPoint([e.latlng.lng, e.latlng.lat]), distance, {units: 'meters'});
+        let mapObj = cloud.get().map;
+        for (let l in mapObj._layers) {
+            let overlay = mapObj._layers[l];
+            if (overlay._layers) {
+                for (let f in overlay._layers) {
+                    if (!overlay._layers[f]?.feature?.geometry || overlay?.id?.startsWith('HL:')) {
+                        continue;
+                    }
+                    let featureForChecking = overlay._layers[f];
+                    let feature = turfFeature(featureForChecking.feature.geometry);
+                    try {
+                        if (turfIntersects(clickFeature, feature) && overlay.id) {
+                            const layerId = overlay.id.split(":")[1];
+                            try {
+                                const zoom = mapObj.getZoom();
+                                const parsedMeta = JSON.parse(meta.getMetaByKey(layerId).meta);
+                                const minZoom = parseInt(parsedMeta.vector_min_zoom);
+                                const maxZoom = parseInt(parsedMeta.vector_max_zoom);
+                                if (minZoom > zoom || maxZoom < zoom) {
+                                    console.log(layerId + " is out of min/max zoom")
+                                    continue;
+                                }
+                            } catch (e) {
+                                console.error(e)
+                            }
+                            intersectingFeatures.push({
+                                feature: featureForChecking.feature,
+                                layer: featureForChecking,
+                                layerKey: overlay.id.split(":")[1],
+                                vector: true
+                            })
+                        }
+                    } catch (e) {
+                        console.log(e);
+                    }
+                }
+            }
+        }
+        // The features of the WebGL layers are found in the shared MapLibre map
+        _self.getWebGLFeaturesAt(e.latlng).forEach(item => intersectingFeatures.push(item));
+        // No active raster or vector tile layers - open the pop-up
+        if (activeTilelayers.length === 0) {
+            _self.displayAttributesPopup(intersectingFeatures, e);
+        }
+    },
+
+    /**
+     * Returns the features of the WebGL layers at a point, ready for displayAttributesPopup()
+     *
+     * @param {L.LatLng} latlng
+     *
+     * @returns {Array}
+     */
+    getWebGLFeaturesAt: (latlng) => {
+        const result = [];
+        _self.clearWebGLSelection();
+        getHost(cloud.get().map).queryFeatures(latlng).forEach(hit => {
+            if (!hit.layer.id || !hit.layer.id.startsWith(LAYER.WEBGL + ':')) return;
+            const layerKey = layerTreeUtils.stripPrefix(hit.layer.id);
+            if (!hit.feature.properties) hit.feature.properties = {};
+            sqlQuery.prepareDataForTableView(LAYER.VECTOR + ':' + layerKey, [hit.feature]);
+            result.push({
+                feature: hit.feature,
+                layer: _self.createWebGLSelectionLayer(hit.feature, layerKey) || hit.layer,
+                layerKey: layerKey
+            });
+        });
+        return result;
+    },
+
+    /**
+     * The features of a WebGL layer are drawn by MapLibre and are not Leaflet layers. The pop-up
+     * and the editor work on a Leaflet layer of the feature (as they do with the result of feature
+     * info on tile layers), so one is created for a selected feature. It also highlights the feature.
+     *
+     * @param {Object} feature  GeoJSON feature
+     * @param {String} layerKey Layer key without type prefix
+     *
+     * @returns {L.Layer|null} Null if the feature has no geometry
+     */
+    createWebGLSelectionLayer: (feature, layerKey) => {
+        if (!feature.geometry) return null;
+        if (!webGLSelection) webGLSelection = L.featureGroup();
+        if (!cloud.get().map.hasLayer(webGLSelection)) webGLSelection.addTo(cloud.get().map);
+        // The same style as the result of feature info on tile layers
+        let style = {color: '#ff0000'};
+        const selectedStyle = meta.parseLayerMeta(layerKey)?.tiles_selected_style;
+        if (selectedStyle) {
+            try {
+                style = JSON.parse(selectedStyle);
+            } catch (e) {
+                console.error("tiles_selected_style is not valid JSON");
+            }
+        }
+        // The id of the feature is the index in the WebGL layer and must not end in the database.
+        // The GeoJSON layer holds the style, so the feature can be reset to it after being selected in the pop-up.
+        const geoJson = L.geoJson({type: "Feature", properties: feature.properties, geometry: feature.geometry}, {
+            style: style,
+            interactive: false,
+            pointToLayer: (f, latlng) => L.circleMarker(latlng, {interactive: false})
+        });
+        const layer = geoJson.getLayers()[0];
+        if (!layer) return null;
+        webGLSelection.addLayer(layer);
+        return layer;
+    },
+
+    /**
+     * Sets the style of a feature back to the one it had before it was selected (opened) in the
+     * pop-up. It's done the same way for all layer types: the feature is a layer in a GeoJSON
+     * layer, which holds its style. For a vector layer that is the layer itself, for raster and
+     * vector tile layers the result of the feature info, and for WebGL layers the selection layer.
+     *
+     * @param {L.Layer} layer Leaflet layer of the feature
+     *
+     * @returns {void}
+     */
+    resetSelectedFeatureStyle: (layer) => {
+        const parent = Object.values(layer._eventParents || {}).find(item => typeof item.resetStyle === "function");
+        if (!parent) return;
+        try {
+            parent.resetStyle(layer);
+        } catch (e) {
+            console.log(e);
+        }
+    },
+
+    /**
+     * Removes the highlight of the selected features of WebGL layers. A feature in edit is not
+     * affected, as the editor adds its layer to the map itself.
+     *
+     * @returns {void}
+     */
+    clearWebGLSelection: () => {
+        if (webGLSelection) webGLSelection.clearLayers();
+    },
+
+    /**
+     * Tells if a feature is being edited
+     *
+     * @returns {Boolean}
+     */
+    isEditing: () => {
+        try {
+            return !!(extensions && `editor` in extensions && extensions.editor.index.getEditedFeature());
+        } catch (e) {
+            return false;
         }
     },
 
@@ -2291,26 +2446,27 @@ module.exports = {
                     onLoad[LAYER.WEBGL + ':' + layerKey](l);
                 }
             },
-            onEachFeature: (feature, layer) => {
-                if ((LAYER.WEBGL + ':' + layerKey) in onEachFeature) {
-                    /*
-                        Checking for correct onEachFeature structure
-                    */
-                    if (`fn` in onEachFeature[LAYER.WEBGL + ':' + layerKey] === false || !onEachFeature[LAYER.WEBGL + ':' + layerKey].fn ||
-                        `caller` in onEachFeature[LAYER.WEBGL + ':' + layerKey] === false || !onEachFeature[LAYER.WEBGL + ':' + layerKey].caller) {
-                        throw new Error(`Invalid onEachFeature structure`);
-                    }
-
-                    onEachFeature[LAYER.WEBGL + ':' + layerKey].fn(feature, layer);
-                } else {
-                    // If there is no handler for specific layer, then display attributes only
-                    layer.on("click", function (e) {
-                        _self.displayAttributesPopup(feature, layer, e);
-                    });
+            // Only used for stacking the layer among the other MapLibre layers
+            pane: layer.f_table_schema + '-' + layer.f_table_name,
+            paint: _self.getMaplibreStyle(layerKey),
+            // The features are not Leaflet layers, so the click comes from the MapLibre layer
+            onFeatureClick: (feature, e) => {
+                // Clicks select nothing while a feature is edited (as with feature info on click)
+                if (_self.isEditing()) return;
+                // Tells the feature info on click (infoClick) that the click is taken care of
+                if (e.originalEvent) e.originalEvent.clickedOnFeature = true;
+                _self.resetAllVectorLayerStyles();
+                sqlQuery.resetAll();
+                if (window.vidiConfig?.crossMultiSelect) {
+                    _self.crossMultiSelect(e);
+                    return;
                 }
+                // Only the top most feature
+                _self.displayAttributesPopup(_self.getWebGLFeaturesAt(e.latlng).slice(0, 1), e, '', false);
             },
             error: layerTreeUtils.storeErrorHandler
         });
+        _self.setupMouseOver(moduleState.webGLStores[trackingLayerKey].layer, layerKey);
     },
 
     /**
@@ -2675,17 +2831,9 @@ module.exports = {
                 if (!bsCollapse) return;
                 const map = cloud.get().map;
                 bsCollapse.addEventListener('hidden.bs.collapse', event => {
-                    let geoJsonLayer;
-                    map.eachLayer(layer => {
-                        if (layer.id === 'v:' + layerKey) {
-                            geoJsonLayer = map._layers[layer._leaflet_id];
-                        }
-                    })
                     map.eachLayer(layer => {
                         if (parseInt(layer._leaflet_id) === parseInt(e[0].dataset.layerId)) {
-                            if (geoJsonLayer) {
-                                geoJsonLayer.resetStyle(layer);
-                            }
+                            _self.resetSelectedFeatureStyle(layer);
                         }
                     })
                 })
@@ -2727,6 +2875,7 @@ module.exports = {
                                     }
                                 }
                                 _self.resetAllVectorLayerStyles();
+                                _self.clearWebGLSelection();
 
                                 // Bootstrap 5 components hold static Map<DOMelement, instance>
                                 // for instance tracking. Without dispose(), the detached
@@ -4012,7 +4161,9 @@ module.exports = {
                 // Vector styles
                 const settingsStyle = $(layerContainer).find('.js-layer-settings-style')
                 const componentContainerId = `layer-settings-styles-${layerKey}`;
-                settingsStyle.append(`<div id="${componentContainerId}"></div>`);
+                const maplibreComponentContainerId = `layer-settings-maplibre-styles-${layerKey}`;
+                settingsStyle.append(`<div id="${componentContainerId}" class="js-style-vector"></div>`);
+                settingsStyle.append(`<div id="${maplibreComponentContainerId}" class="js-style-maplibre" style="display: none"></div>`);
 
                 let values = {};
                 if (layerKey in moduleState.vectorStyles) {
@@ -4034,6 +4185,13 @@ module.exports = {
                         );
                     } else {
                         console.error(`Unable to find the labels control container`);
+                    }
+                    if (document.getElementById(maplibreComponentContainerId)) {
+                        createRoot(document.getElementById(maplibreComponentContainerId)).render(<MaplibreStyleForm
+                            layerKey={layerKey}
+                            initialValue={_self.getMaplibreStyle(layerKey)}
+                            onChange={_self.onChangeMaplibreStyleHandler}/>
+                        );
                     }
                 }, 10);
 
@@ -4231,6 +4389,51 @@ module.exports = {
         _self.reloadLayerOnStyleChange(layerKey)
     },
 
+    /**
+     * Returns the style of a layer when it's drawn by MapLibre (vector tile and WebGL): the one set
+     * in the style tool or else the one in the meta of the layer (maplibre_style). The style is an
+     * object with MapLibre paint properties: {fill: {}, line: {}, circle: {}}
+     *
+     * @param {String} layerKey Layer key without type prefix
+     *
+     * @returns {Object|null}
+     */
+    getMaplibreStyle: (layerKey) => {
+        if (layerKey in moduleState.maplibreStyles) {
+            return moduleState.maplibreStyles[layerKey];
+        }
+        const metaStyle = meta.parseLayerMeta(layerKey)?.maplibre_style;
+        if (metaStyle) {
+            try {
+                const style = typeof metaStyle === "string" ? JSON.parse(metaStyle) : metaStyle;
+                if (style && typeof style === "object") return style;
+            } catch (e) {
+                console.warn(`Unable to parse the MapLibre style of ${layerKey}`, metaStyle);
+            }
+        }
+        return null;
+    },
+
+    /**
+     * Sets the style of a layer drawn by MapLibre. The layer is restyled in place without a reload.
+     *
+     * @returns {Array} Error messages from MapLibre. The style is not stored if there are any
+     */
+    onChangeMaplibreStyleHandler: ({layerKey, style}) => {
+        let errors = [];
+        [LAYER.VECTOR_TILE, LAYER.WEBGL].forEach(type => {
+            layers.getMapLayers(false, type + ':' + layerKey).forEach(layer => {
+                if (typeof layer.setPaint === "function") {
+                    errors = errors.concat(layer.setPaint(style));
+                }
+            });
+        });
+        if (errors.length > 0) return errors;
+        moduleState.maplibreStyles[layerKey] = style;
+        backboneEvents.get().trigger(`${MODULE_NAME}:changed`);
+        return errors;
+    },
+
     onApplyArbitraryFiltersHandler: ({layerKey, filters}, forcedReloadLayerType = false) => {
         validateFilters(filters);
         moduleState.arbitraryFilters[layerKey] = filters;
@@ -4388,6 +4591,14 @@ module.exports = {
                                 }
                             });
                         });
+                    } else if (activeLayerKey === (LAYER.WEBGL + `:` + noPrefixLayerName)) {
+                        // Reloading as a WebGL layer. The filters are part of the SQL of the store,
+                        // so a new store is created and the features are streamed again.
+                        const oldStore = moduleState.webGLStores[activeLayerKey];
+                        _self.createWebGLStore(meta.getMetaByKey(noPrefixLayerName));
+                        if (oldStore) oldStore.destroy();
+                        _self.clearWebGLSelection();
+                        _self.reloadLayer(activeLayerKey, false, false, false);
                     } else {
                         console.error(`Unable to apply filters to layer ${localLayerKey}`);
                     }
@@ -4506,6 +4717,36 @@ module.exports = {
     toolTip: function (layer, feature, template, pane) {
         const tooltipHtml = Handlebars.compile(template)(feature.properties);
         layer.bindTooltip(tooltipHtml, {permanent: true, pane}).openTooltip();
+    },
+
+    /**
+     * Sets up mouse over on a layer drawn by MapLibre (vector tile and WebGL layers) with the same
+     * setup as the UTF grid of raster tile layers and vector layers use: the meta properties
+     * "hover_active" and "info_template_hover" and the "mouseover" property of the fields.
+     *
+     * @param {L.Layer} layer    Layer, which fires "mouseover" with the properties of the feature in "data"
+     * @param {String}  layerKey Layer key without type prefix
+     *
+     * @returns {void}
+     */
+    setupMouseOver: function (layer, layerKey) {
+        const metaData = meta.getMetaDataKeys();
+        const parsedMeta = _self.parseLayerMeta(metaData[layerKey]);
+        if (!parsedMeta?.hover_active) return;
+        let fieldConf;
+        try {
+            fieldConf = JSON.parse(metaData[layerKey].fieldconf) || {};
+        } catch (e) {
+            fieldConf = {};
+        }
+        const defaultTemplate =
+            `<div>
+                {{#each data}}
+                    {{this.title}}: {{this.value}} <br>
+                {{/each}}
+            </div>`;
+        const template = parsedMeta?.info_template_hover && parsedMeta.info_template_hover !== "" ? parsedMeta.info_template_hover : defaultTemplate;
+        _self.mouseOver(layer, fieldConf, template);
     },
 
     mouseOver: function (layer, fieldConf, template) {

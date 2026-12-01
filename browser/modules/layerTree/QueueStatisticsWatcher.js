@@ -199,7 +199,8 @@ class QueueStatisticsWatcher {
                 if (layerTree) {
                     let layerName = item;
                     layerTree.getActiveLayers().map(activeLayerName => {
-                        if (activeLayerName === ('v:' + layerName) || ('v:' + activeLayerName) === layerName) {
+                        // Reload the representation of the layer, which is shown (vector, vector tile or WebGL)
+                        if (activeLayerName.split(':').pop() === layerName.split(':').pop()) {
                             layerName = activeLayerName;
                         }
                     });

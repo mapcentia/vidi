@@ -27,6 +27,47 @@ const projections = {
         }),
 }
 
+/**
+ * Projections other than web mercator, which the layers drawn by MapLibre GL JS can be shown in.
+ *
+ * MapLibre takes all tiles to be cut in one quad tile grid: a square tile at zoom 0, which is split
+ * in four for each zoom level. The grid must be the one the tiles of GC2 are cut in, so cached tiles
+ * can be used. For EPSG:25832 that is the MapCache grid "25832" of GC2:
+ *
+ *   extent 120000 5900000 1000000 6500000, origin bottom-left, 256 px tiles, resolutions 1638.4, 819.2, ...
+ *
+ * A tile at zoom 0 of that grid is 256 * 1638.4 = 419430.4 m wide, which doesn't cover the extent, so
+ * the tile at zoom 0 of MapLibre is four times wider. That makes the zoom of a MapLibre tile two
+ * higher than the zoom of the same tile in MapCache. The tiles are anchored at the bottom left
+ * corner of the extent, so the top of the tile at zoom 0 is 5900000 + 1677721.6.
+ */
+const maplibreProjections = {
+    "EPSG:25832": {
+        name: "EPSG:25832",
+        definition: '+proj=utm +zone=32 +ellps=GRS80 +units=m +no_defs',
+        tileMatrixSet: {
+            origin: [120000, 7577721.6],
+            extentAtZoom0: 1677721.6
+        },
+        // The MapCache grid
+        grid: {
+            name: "25832",
+            extent: [120000, 5900000, 1000000, 6500000],
+            tileSize: 256,
+            resolutions: [1638.4, 819.2, 409.6, 204.8, 102.4, 51.2, 25.6, 12.8, 6.4, 3.2, 1.6, 0.8, 0.4, 0.2, 0.1, 0.05],
+            // MapLibre zoom minus MapCache zoom of the same tile
+            zoomOffset: 2
+        }
+    }
+};
+
+/**
+ * Returns the setup of a projection for MapLibre, or undefined if it's web mercator or not supported
+ */
+const getMaplibreProjection = (epsg) => {
+    return maplibreProjections[epsg];
+}
+
 const getProjection = (epsg = 'EPSG:3857') => {
     return projections[epsg];
 }
@@ -35,4 +76,4 @@ const getResolutions = (epsg = 'EPSG:3857') => {
     return resolutions[epsg];
 }
 
-export {getProjection, getResolutions};
+export {getProjection, getResolutions, getMaplibreProjection};

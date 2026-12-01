@@ -20,6 +20,7 @@ import ndjsonStream from 'can-ndjson-stream';
 import md5 from 'md5';
 import base64url from './base64url.js';
 import apiBridgeInstance from "./api-bridge/Queue";
+import {MaplibreVectorTileLayer, MaplibreGeoJSONLayer, MaplibreRasterLayer, MaplibreBaseLayer} from './maplibreLayers';
 
 var geocloud;
 geocloud = (function () {
@@ -447,13 +448,13 @@ geocloud = (function () {
     };
 
     /**
-     * WebGL representation for SQL stored layer
+     * WebGL representation for SQL stored layer. The features are streamed from the server as
+     * NDJSON and handed over to MapLibre in batches, so they are drawn while they arrive.
      */
     webGLStore = function (config) {
-        let prop, me = this, map, sql, xhr = {
-            abort: function () {/* stub */
-            }
-        };
+        let prop, me = this, controller = null, loadToken = 0;
+        // Number of features handed over to MapLibre at a time
+        const BATCH_SIZE = 5000;
 
         this.init = function () {
             this.onLoad = this.defaults.onLoad;
@@ -466,14 +467,7 @@ geocloud = (function () {
                 this.defaults[prop] = config[prop];
             }
         }
-        this.destroy = function () {
-            layer.remove();
-            layer = null;
-            geoJSON = null;
-        };
 
-        let layer;
-        let geoJSON;
         this.init();
         this.name = this.defaults.name;
         this.id = this.defaults.id;
@@ -495,130 +489,96 @@ geocloud = (function () {
 
         this.buffered_bbox = false;
 
-        this.load = function (showAlertOnError = true, onLoadCallback) {
-            try {
-                //             me.abort();
-            } catch (e) {
-                console.error(e.message);
-            }
-            sql = this.sql;
-            map = me.defaults.map;
-            me.loading();
-            geoJSON = {features: [], type: "FeatureCollection"};
-            let url = this.host + this.uri + '/' + this.db + '?q=' + (this.base64 ? encodeURIComponent(base64url.encode(sql)) + "&base64=true" : encodeURIComponent(sql)) +
-                '&srs=4326&client_encoding=' + this.defaults.clientEncoding +
-                '&key=' + this.defaults.key + '&format=ndjson';
-
-            let i = 1;
-
-            if (me.defaults.type === 'POINT') {
-                layer = L.glify.points({
-                    data: geoJSON,
-                    latitudeKey: 1,
-                    longitudeKey: 0,
-                    map: me.defaults.map,
-                    color: function () {
-                        return {r: 255, g: 0, b: 0}
-                    },
-                    size: 10,
-                    vertexShaderSource: function () {
-                        return L.glify.shader.vertex;
-                    },
-                    fragmentShaderSource: function () {
-                        return L.glify.shader.fragment.square;
-                    },
-                    sensitivityHover: 1,
-                    sensitivity: 1,
-                    hover: (e, feature) => {
-                        //console.log(feature)
-                    },
-                    click: (e, feature) => {
-                        //set up a standalone popup (use a popup as a layer)
-                        console.log(e)
-                        L.popup()
-                            .setLatLng(e.latlng)
-                            .setContent(feature.properties.gid + '')
-                            .openOn(me.defaults.map);
-
-                        console.log(feature);
-                    }
-                });
-            } else if (me.defaults.type === 'LINESTRING') {
-                layer = L.glify.lines({
-                    data: geoJSON,
-                    latitudeKey: 1,
-                    longitudeKey: 0,
-                    map: me.defaults.map,
-                    weight: 1,
-                    sensitivity: 0,
-                    click: (e, feature) => {
-                        //set up a standalone popup (use a popup as a layer)
-                        console.log(e)
-                        L.popup()
-                            .setLatLng(e.latlng)
-                            .setContent(feature.properties.gid + '')
-                            .openOn(me.defaults.map);
-
-                        console.log(feature);
-                    }
-                });
-            } else if (me.defaults.type === 'POLYGON' || me.defaults.type === 'MULTIPOLYGON') {
-                layer = L.glify.shapes({
-                    data: geoJSON,
-                    map: me.defaults.map,
-                    color: () => {
-                        return {
-                            r: 1,
-                            g: 0,
-                            b: 0,
-                        };
-                    },
-                    hover: (e, feature) => {
-                        console.log(feature)
-                    },
-                    click: (e, feature) => {
-                        //set up a standalone popup (use a popup as a layer)
-                        console.log(e)
-                        L.popup()
-                            .setLatLng(e.latlng)
-                            .setContent('You clicked the point at longitude:')
-                            .openOn(me.defaults.map);
-                    },
-                    border: false
-                })
-            } else {
-                throw new Error('Layer features type (' + this.defaults.type + ') is not supported by WebGL');
-            }
-            me.layer = layer.layer;
-            me.layer.id = me.defaults.name;
-
-            fetch(url)  // make a fetch request to a NDJSON stream service
-                .then((response) => {
-                    return ndjsonStream(response.body); //ndjsonStream parses the response.body
-                }).then((exampleStream) => {
-                const reader = exampleStream.getReader();
-                let read;
-                reader.read().then(read = (result) => {
-                    if (result.done) {
-                        if (me.onLoad) me.onLoad();
-                        if (onLoadCallback) onLoadCallback();
-                        layer.update(geoJSON)
-                        return;
-                    }
-                    if (Number.isInteger(i / 10000)) {
-                        layer.update(geoJSON)
-                        console.log(i)
-                    }
-                    i++
-                    reader.read().then(read);
-                    geoJSON.features.push(result.value)
-                });
-            });
-        };
+        this.layer = new MaplibreGeoJSONLayer({
+            pane: this.defaults.pane,
+            paint: this.defaults.paint || null,
+            onClick: this.defaults.clickable && typeof this.defaults.onFeatureClick === "function" ? this.defaults.onFeatureClick : null
+        });
+        this.layer.id = this.defaults.name;
 
         this.abort = function () {
-            xhr.abort();
-        }
+            loadToken++;
+            if (controller) {
+                controller.abort();
+                controller = null;
+            }
+        };
+
+        this.reset = function () {
+            me.layer.clear();
+            me.geoJSON = null;
+        };
+
+        this.isEmpty = function () {
+            return me.layer.getFeatures().length === 0;
+        };
+
+        this.destroy = function () {
+            me.abort();
+            me.reset();
+        };
+
+        this.load = function (showAlertOnError = true, onLoadCallback) {
+            me.abort();
+            me.layer.clear();
+            me.loading();
+
+            const token = loadToken;
+            const sql = this.sql;
+            const url = this.host + this.uri + '/' + this.db + '?q=' + (this.base64 ? encodeURIComponent(base64url.encode(sql)) + "&base64=true" : encodeURIComponent(sql)) +
+                '&srs=4326&client_encoding=' + this.defaults.clientEncoding +
+                '&key=' + this.defaults.key + '&format=ndjson';
+            let batch = [];
+            const flush = () => {
+                if (batch.length > 0) {
+                    me.layer.addFeatures(batch);
+                    batch = [];
+                }
+            };
+            const done = () => {
+                if (token !== loadToken) return;
+                controller = null;
+                // Shares the list of features with the layer
+                me.geoJSON = {type: "FeatureCollection", features: me.layer.getFeatures()};
+                if (me.onLoad) me.onLoad(me);
+                if (onLoadCallback) onLoadCallback();
+            };
+
+            controller = new AbortController();
+            fetch(url, {signal: controller.signal}).then((response) => {
+                if (!response.ok) {
+                    throw new Error(response.status + ' ' + response.statusText);
+                }
+                // ndjsonStream parses the response body one line (feature) at a time
+                const reader = ndjsonStream(response.body).getReader();
+                const read = (result) => {
+                    if (token !== loadToken) {
+                        reader.cancel();
+                        return;
+                    }
+                    if (result.done) {
+                        flush();
+                        done();
+                        return;
+                    }
+                    if (result.value && result.value.type === "Feature") {
+                        batch.push(result.value);
+                        if (batch.length >= BATCH_SIZE) flush();
+                    }
+                    return reader.read().then(read);
+                };
+                return reader.read().then(read);
+            }).catch((e) => {
+                if (token !== loadToken) return;
+                console.error("WebGL store: could not load " + me.name, e);
+                if (showAlertOnError) {
+                    me.defaults.error.apply(me, [me, {}, 'error', e]);
+                }
+                // What was received before the error stays in the map
+                flush();
+                done();
+            });
+        };
     };
 
     elasticStore = function (config) {
@@ -774,7 +734,22 @@ geocloud = (function () {
                     pane: defaults.pane
                 };
 
-                if (defaults.singleTile) {
+                if (defaults.maplibre) {
+                    // Drawn in the MapLibre map shared by all MapLibre layers, so the layer can be
+                    // stacked among them (see maplibreLayers.js)
+                    l = new MaplibreRasterLayer({
+                        url: defaults.singleTile ? url + '&cachebust=' + Math.random() : url,
+                        wmsParams: {
+                            layers: layer,
+                            format: 'image/png',
+                            transparent: true
+                        },
+                        singleTile: defaults.singleTile,
+                        tileSize: defaults.tileSize,
+                        checkData: defaults.checkData !== false,
+                        pane: defaults.pane
+                    });
+                } else if (defaults.singleTile) {
                     // Insert in tile pane, so non-tiled and tiled layers can be sorted
                     // options.pane = ;
                     url = url + '&cachebust=' + Math.random();
@@ -913,25 +888,6 @@ geocloud = (function () {
         var l, url, uri;
 
         let parts = layer.split(".");
-        var options = {
-            attribution: defaults.attribution,
-            maxZoom: defaults.maxZoom,
-            maxNativeZoom: defaults.maxNativeZoom,
-            tileSize: 256,
-            // vectorTileLayerStyles:{
-            //
-            //     "feature.multipolygon": {
-            //         weight: 0,
-            //         fillColor: '#9bc2c4',
-            //         fillOpacity: 1,
-            //         fill: true
-            //     },
-            // },
-            ran: function () {
-                return Math.random();
-            }
-        };
-
         if (defaults.tileCached) {
             uri = "/mapcache/" + defaults.db + "/gmaps/" + layer + ".mvt/{z}/{x}/{y}.mvt";
             if ('mapRequestProxy' in defaults && defaults.mapRequestProxy !== false) {
@@ -949,14 +905,41 @@ geocloud = (function () {
 
             url = defaults.host + uri;
             if ('mapRequestProxy' in defaults && defaults.mapRequestProxy !== false) {
-                // The LayerVectorGrid needs to have {x|y|z} templates in the URL, which will disappear after encodeURIComponent(), so need to store them temporary
+                // The {x|y|z} templates in the URL would disappear after encodeURIComponent(), so they are stored temporary
                 url = defaults.mapRequestProxy + uri;
                 url = url.replace('{x}', 'REPLACE_THE_X').replace('{y}', 'REPLACE_THE_Y').replace('{z}', 'REPLACE_THE_Z');
                 url = url.replace('REPLACE_THE_X', '{x}').replace('REPLACE_THE_Y', '{y}').replace('REPLACE_THE_Z', '{z}');
             }
         }
 
-        l = new L.vectorGrid.protobuf(url, options);
+        // The URL above is for tiles in the web mercator grid. When the map is in another projection
+        // (see crs.js), the tiles are cut in the grid of that projection instead: cached tiles come
+        // from the MapCache grid of the projection and others from WMS with the bounding box of the tile.
+        const mercatorUrl = url;
+        const gridUrl = function (projection) {
+            if (defaults.tileCached) {
+                return mercatorUrl.replace(layer + ".mvt/", layer + ".mvt@" + projection.grid.name + "/");
+            }
+            if (defaults.uri) {
+                return mercatorUrl;
+            }
+            const wmsUri = "/wms/" + defaults.db + "/" + parts[0] + "?service=WMS&request=GetMap&version=1.1.1&styles=&layers=" + layer
+                + "&format=mvt&map.imagetype=mvt&srs=" + projection.name + "&width=256&height=256&bbox={bbox}&"
+                + (defaults.additionalURLParameters.length > 0 ? defaults.additionalURLParameters.join('&') : '');
+            return ('mapRequestProxy' in defaults && defaults.mapRequestProxy !== false ? defaults.mapRequestProxy : defaults.host) + wmsUri;
+        };
+
+        // MapServer names the layer in the tiles after the layer: schema.table
+        l = new MaplibreVectorTileLayer({
+            url: url,
+            gridUrl: gridUrl,
+            sourceLayer: layer,
+            attribution: defaults.attribution,
+            maxNativeZoom: defaults.maxNativeZoom,
+            paint: defaults.paint || null,
+            // Only used for stacking the layer among the other MapLibre layers
+            pane: parts.join("-")
+        });
 
         if (defaults.layerId) {
             l.id = defaults.layerId;
@@ -2002,18 +1985,6 @@ geocloud = (function () {
                                     layers[key].layer.on("tileerror", tileErrorEvent);
 
                                     me.map.addLayer(layers[key].layer);
-                                    try {
-                                        // This does not mimic leaflet events, but good enough to get print to work
-                                        // "load" is only fired once when the map loads the first time and is ready.
-                                        // "sourcedataloading" is fired for each tile, not the layer as one.
-
-                                        // layers[key].layer.getMaplibreMap().off("sourcedataloading", loadingEvent);
-                                        // layers[key].layer.getMaplibreMap().on("sourcedataloading", loadingEvent);
-                                        layers[key].layer.getMaplibreMap().off("load", loadEvent);
-                                        layers[key].layer.getMaplibreMap().on("load", loadEvent);
-                                    } catch (e) {
-                                        // Pass
-                                    }
                                 }
                             }
                         }
@@ -2027,26 +1998,13 @@ geocloud = (function () {
             }());
         };
         this.addMVTBaselayer = function (style, conf) {
-            var l = new L.maplibreGL({
-                style,
-                canvasContextAttributes: {
-                    preserveDrawingBuffer: true
-                }
+            // Drawn in the MapLibre map shared by all MapLibre layers, see maplibreLayers.js
+            var l = new MaplibreBaseLayer({
+                style: style,
+                attribution: conf.attribution
             });
             l.id = conf.name;
             l.baseLayer = true;
-            // leaflet-maplibre-gl only sizes and positions its container the first time
-            // the layer is added. When the layer is added again (switching back from another
-            // base layer) after the map was panned or resized, the container keeps its old
-            // position and the map is drawn displaced until the next move. Sync it on every add.
-            l.on("add", function () {
-                try {
-                    l._resizeContainer();
-                    l._update();
-                } catch (e) {
-                    console.warn("Could not sync MapLibre layer with the map", e);
-                }
-            });
             lControl.addBaseLayer(l, conf.name);
             return [l];
         };

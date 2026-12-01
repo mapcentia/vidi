@@ -51,6 +51,7 @@ module.exports = {
             baseLayerGroups: [],
             autoPanPopup: false,
             crossMultiSelect: false,
+            rasterLayersInMaplibre: false,
             brandName: '',
             startUpModal: '',
             enabledExtensions: [],

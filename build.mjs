@@ -170,6 +170,17 @@ async function buildLibs() {
         `;maplibregl.setWorkerUrl(new URL("maplibre-gl-worker.mjs?v=${maplibreVersion}", document.currentScript ? document.currentScript.src : location.origin + "/js/build/").href);`;
     fs.copyFileSync('node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs', 'public/js/build/maplibre-gl-worker.mjs');
 
+    // Loaded in the workers of MapLibre when the map is in another projection than web mercator.
+    // It's a file of its own next to the worker, as it's imported by the workers (see maplibreLayers.js).
+    await esbuild.build({
+        entryPoints: ['browser/modules/maplibreProjectionWorker.js'],
+        bundle: true,
+        format: 'esm',
+        minify: true,
+        outfile: 'public/js/build/maplibre-projection-worker.mjs',
+        logLevel: 'warning',
+    });
+
     // Lets MapLibre styles use sources with "url": "pmtiles://https://..." (a single-file
     // tile archive read with HTTP range requests). MapLibre has no built-in support for it.
     const PMTILES_PROTOCOL = 'pmtiles-protocol';
@@ -184,7 +195,6 @@ async function buildLibs() {
         'public/js/lib/Leaflet.utfgrid/L.NonTiledUTFGrid.js',
         'public/js/lib/leaflet-plugins/Bing.js',
         'public/js/lib/Leaflet.GridLayer.GoogleMutant/Leaflet.GoogleMutant.js',
-        'public/js/lib/leaflet-vector-grid/Leaflet.VectorGrid.bundled.min.js',
         'public/js/lib/Leaflet.markercluster/leaflet.markercluster.js',
         'public/js/lib/Leaflet.extra-markers/leaflet.extra-markers.js',
         'public/js/lib/Leaflet.awesome-markers/leaflet.awesome-markers.js',
@@ -205,7 +215,6 @@ async function buildLibs() {
         'public/js/lib/leaflet-dash-flow/L.Path.DashFlow.js',
         'public/js/lib/typeahead.js/typeahead.jquery.js',
         'node_modules/bootstrap/dist/js/bootstrap.bundle.js',
-        'node_modules/leaflet.glify/dist/glify-browser.js',
         MAPLIBRE,
         'node_modules/pmtiles/dist/pmtiles.js',
         PMTILES_PROTOCOL,

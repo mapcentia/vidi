@@ -10,6 +10,7 @@ import {GROUP_CHILD_TYPE_LAYER} from './layerTree/LayerSorting';
 import {LAYER} from './layerTree/constants';
 import layerTreeUtils from './layerTree/utils';
 import {NO_VISIBILITY_CHECK} from "./constants";
+import {getHost, supportsCrs} from './maplibreLayers';
 
 /**
  *
@@ -206,6 +207,9 @@ module.exports = {
 
             orderSubgroup(order);
         }
+
+        // The MapLibre layers share one canvas and are stacked inside it by the panes ordered above
+        getHost(cloud.get().map).reorder();
     },
 
     /**
@@ -302,7 +306,12 @@ module.exports = {
                         }
                     }
                     const isBaseLayer = !!layerDescription.baselayer;
+                    // MapLibre draws in web mercator and the projections set up for it in crs.js
+                    const maplibre = window.vidiConfig.rasterLayersInMaplibre === true && !isBaseLayer
+                        && supportsCrs(cloud.get().map);
                     layers[[layer]] = cloud.get().addTileLayers({
+                        maplibre,
+                        checkData: (window.vidiConfig.mode & NO_VISIBILITY_CHECK) === 0,
                         additionalURLParameters,
                         host,
                         layers: [layer],
@@ -320,9 +329,14 @@ module.exports = {
                         pane: layerDescription.f_table_schema + "-" + layerDescription.f_table_name,
                         visibility: !(parsedMeta?.filter_required) || (parsedMeta?.filter_required && layerTree.getLayerFilterString(layerKey) !== ''),
                         loadEvent: function (e) {
-                            let error = !!event.currentTarget.classList.contains('invalid');
+                            // A layer drawn by MapLibre is not loaded by an image element, and tells
+                            // about errors and visible data in the event
+                            let error = e.target.drawnByMaplibre ? e.error === true : !!event.currentTarget.classList.contains('invalid');
                             let canvasHasData = false;
-                            if ((window.vidiConfig.mode & NO_VISIBILITY_CHECK) === 0) {
+                            if (e.target.drawnByMaplibre) {
+                                // The tiles of a tiled layer can't be checked
+                                canvasHasData = typeof e.hasData === "boolean" ? e.hasData : true;
+                            } else if ((window.vidiConfig.mode & NO_VISIBILITY_CHECK) === 0) {
                                 if (!tiled) {
                                     // Single tiles layers are canvas, so it can be used directly
                                     if (e.target.id && e.target._bufferCanvas) {
@@ -435,9 +449,18 @@ module.exports = {
                         displayInLayerSwitcher: true,
                         name: layerDescription.f_table_name,
                         type: "mvt",
+                        paint: layerTree.getMaplibreStyle(layer),
                         format: "image/png",
                         uri: uri,
                         loadEvent: function () {
+                            // Makes the layer a target of feature info on click (see sqlQuery.init). The
+                            // check for visible data of the raster layers is not needed: an empty area
+                            // just gives an empty result.
+                            backboneEvents.get().trigger("tileLayerVisibility:layers", {
+                                id: LAYER.VECTOR_TILE + `:` + layer,
+                                dataIsVisible: true,
+                                shouldLegendReact: false
+                            });
                             me.decrementCountLoading(LAYER.VECTOR_TILE + `:` + layer);
                             backboneEvents.get().trigger("doneLoading:layers", layer);
                         },
@@ -447,6 +470,8 @@ module.exports = {
                         },
                         subdomains: window.gc2Options.subDomainsForTiles
                     });
+                    // The attributes are in the tiles, so no UTF grid is needed for mouse over
+                    layerTree.setupMouseOver(layers[[layer]][0], layer);
 
                     me.reorderLayers();
 

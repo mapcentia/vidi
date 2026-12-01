@@ -134,14 +134,16 @@ var gc2table = (function () {
             clearSelection();
         });
 
-        object.on("selected" + "_" + uid, function (id) {
+        object.on("selected" + "_" + uid, function (id, map, clickedInMap) {
             const layer = m.map._layers[id];
             clearSelection();
             if (id === undefined) return;
             let row = $('*[data-uniqueid="' + id + '"]');
             row.addClass("selected");
             try {
-                if (setSelectedStyle && layer) {
+                // With crossMultiSelect a click in the map opens a pop-up with the features of all
+                // layers at the point, and the feature opened in it gets the selected style
+                if (setSelectedStyle && layer && !(clickedInMap && window.vidiConfig?.crossMultiSelect)) {
                     layer.setStyle(selectedStyle);
                 }
             } catch (e) {
@@ -211,7 +213,7 @@ var gc2table = (function () {
                     }, 300);
                 } catch (e) {
                 }
-                object.trigger("selected" + "_" + uid, e.target._leaflet_id, m);
+                object.trigger("selected" + "_" + uid, e.target._leaflet_id, m, true);
             }
         };
         click.byGC2Table = true;

@@ -84,6 +84,11 @@ module.exports = {
             } else {
                 clicktimer = setTimeout(function () {
                     clicktimer = undefined;
+                    // A feature of a WebGL layer was clicked. Its handler is called after this one,
+                    // so the flag is not set before now
+                    if (e.originalEvent.clickedOnFeature) {
+                        return;
+                    }
                     let coords = event.getCoordinate(), wkt;
                     wkt = "POINT(" + coords.x + " " + coords.y + ")";
 
@@ -144,8 +149,9 @@ module.exports = {
                         }
                         let activelayers = _layers.getMapLayers() ? _layers.getLayers().split(",") : [];
                         let activeTilelayers = activelayers.filter(e => {
-                            if (e.split(':').length === 1) {
-                                const m = meta.getMetaByKey(e)
+                            // Raster tile and vector tile layers are queried on the server
+                            if (e.split(':').length === 1 || e.startsWith(LAYER.VECTOR_TILE + ':')) {
+                                const m = meta.getMetaByKey(e.replace(LAYER.VECTOR_TILE + ':', ''))
                                 if (m?.not_querable !== true) {
                                     return true;
                                 }
