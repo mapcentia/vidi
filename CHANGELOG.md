@@ -31,6 +31,9 @@ and this project adheres to [CalVer](https://calver.org/).
   for just these layers first, which is much faster than for whole schemata.
 - The layer tree no longer waits one second before it switches on the active layers and reports that it's
   ready.
+- The spinner of the load screen is an SVG that is shown from the very first paint, so the first contentful
+  paint (FCP) comes right away. Before, the spinner was a styled `div`, which browsers don't count as
+  content, so the first contentful paint came when all scripts were run.
 
 ### Added
 - New config option `restoreStateOnStartup`. When `true`, the layers that were switched on, the

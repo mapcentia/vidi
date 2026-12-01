@@ -49,7 +49,13 @@
     <div class="position-absolute bottom-50 start-50 p-2 translate-middle">
         <div id="loadscreentext"></div>
     </div>
-    <div class="position-absolute top-50 start-50 translate-middle spinner-grow" role="status"></div>
+    <!-- The spinner is an SVG and not a styled div, because browsers only count real content (text, images
+         and SVG) as the first contentful paint. The animation starts where the spinner is fully shown (the
+         negative delay), so the content is there in the very first paint, and not when all scripts are run. -->
+    <svg class="position-absolute top-50 start-50 translate-middle spinner-grow" role="status" viewBox="0 0 32 32"
+         style="background-color: transparent; animation-delay: -.375s" aria-hidden="true">
+        <circle cx="16" cy="16" r="16" fill="currentColor"/>
+    </svg>
 </div>
 <div id="main-container"></div>
 <script src="/js/lib/hogan.js/hogan-3.0.2.js"></script>
