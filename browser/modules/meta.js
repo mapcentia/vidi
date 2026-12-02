@@ -11,6 +11,8 @@
  * @type {*|exports|module.exports}
  */
 const urlparser = require('./urlparser');
+const gc2Client = require('./gc2Client');
+const metaAdapter = require('./metaAdapter');
 const urlVars = urlparser.urlVars;
 
 /**
@@ -23,6 +25,34 @@ const db = urlparser.db;
  * @type {{data: Array}}
  */
 let metaData = {data: []};
+
+/**
+ * Fetches meta data of schemata, layers and tags from the v4 API of GC2, in the shape the v1 API gave it
+ * in (see metaAdapter.js). Rejects with a text when GC2 doesn't answer with meta data.
+ *
+ * A print is made by a browser on the server, which has the session of the user (the "session" parameter)
+ * but not the token. There the meta data still comes through the proxy of Vidi, so layers that need a
+ * login can be printed.
+ *
+ * @param {String} schemata Comma separated schemata, layers and tags
+ *
+ * @returns {Promise<Object>} {data: [...]}
+ */
+const fetchMeta = (schemata) => {
+    if (typeof urlVars.session === "string") {
+        return fetch('/api/meta/' + db + '/' + schemata).then(response => response.json().then(data => {
+            if (!response.ok) {
+                throw data.message;
+            }
+            return data;
+        }));
+    }
+    // The schemata the server adds to every request for meta data (addedSchemata in config)
+    const added = window.gc2AddedSchemata ? "," + window.gc2AddedSchemata : "";
+    return gc2Client.getMeta(schemata + added).then(metaAdapter.toV1).catch(error => {
+        throw (error && error.message) ? error.message : "Could not get the meta data.";
+    });
+};
 
 let metaDataClone;
 
@@ -133,25 +163,17 @@ module.exports = {
                  * @returns {void}
                  */
                 const loadMeta = (schemata) => {
-                    fetch('/api/meta/' + db + '/' + schemata).then(
-                        response => {
-
-                            response.json().then(data => {
-                                if (!response.ok) {
-                                    reject(data.message);
-                                }
-                                $('#layer-filter-container').css('pointer-events', 'auto').css('opacity', 1.0);
-                                $('.layer-loading-indicator').hide();
-                                if (data.data && data.data.length > 0) {
-                                    me.addMetaData(data);
-                                    ready = true;
-                                    resolve(schemata);
-                                } else {
-                                    reject("Couldn't load any meta data.");
-                                }
-                            })
+                    fetchMeta(schemata).then(data => {
+                        $('#layer-filter-container').css('pointer-events', 'auto').css('opacity', 1.0);
+                        $('.layer-loading-indicator').hide();
+                        if (data.data && data.data.length > 0) {
+                            me.addMetaData(data);
+                            ready = true;
+                            resolve(schemata);
+                        } else {
+                            reject("Couldn't load any meta data.");
                         }
-                    ).catch((error) => {
+                    }).catch((error) => {
                         reject(error)
                     });
                 };
@@ -324,21 +346,14 @@ module.exports = {
 
     getLayerNamesFromSchemata: function (schemata) {
         return new Promise(function (resolve, reject) {
-            fetch('/api/meta/' + db + '/' + schemata).then(
-                response => {
-                    if (!response.ok) {
-                        throw new Error("Not 2xx response", {cause: response});
-                    }
-                    response.json().then(data => {
-                        if (data.data && data.data.length > 0) {
-                            const layerNames = data.data.map((l) => l.f_table_schema + '.' + l.f_table_name);
-                            resolve(layerNames);
-                        } else {
-                            reject();
-                        }
-                    })
+            fetchMeta(schemata).then(data => {
+                if (data.data && data.data.length > 0) {
+                    const layerNames = data.data.map((l) => l.f_table_schema + '.' + l.f_table_name);
+                    resolve(layerNames);
+                } else {
+                    reject();
                 }
-            ).catch((error) => {
+            }).catch((error) => {
                 reject(error)
                 console.error(error);
             })

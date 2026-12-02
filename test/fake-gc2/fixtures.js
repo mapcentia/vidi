@@ -202,6 +202,94 @@ const getMeta = (layer) => ({
 });
 
 /**
+ * A column as the meta API of v4 describes it
+ */
+const getV4Field = (name, type, fullType, isPrimary = false) => ({
+    _type: type,
+    _full_type: fullType,
+    _character_maximum_length: null,
+    _numeric_precision: type === `integer` ? 32 : null,
+    _numeric_scale: type === `integer` ? 0 : null,
+    _max_bytes: type === `integer` ? 4 : null,
+    _restriction: null,
+    _is_nullable: !isPrimary,
+    _is_unique: isPrimary,
+    _default_value: null,
+    alias: null,
+    queryable: name !== `the_geom`,
+    sort_id: name === `the_geom` ? null : (name === `gid` ? 10 : 20),
+    desc: null,
+    properties: null,
+    mouseover: false,
+    searchable: false,
+    filter: false,
+    not_exportable: false,
+    autocomplete: false,
+    conflict: false,
+    link: false,
+    ignore: false,
+    image: false,
+    content: null,
+    link_prefix: null,
+    link_suffix: null,
+    template: null
+});
+
+/**
+ * A layer as the meta API of v4 describes it (a relation). Empty properties are left out, as GC2 does.
+ */
+const getRelation = (layer) => ({
+    title: layer.title,
+    abstract: null,
+    group: layer.group,
+    sort_id: layer.sortId,
+    tags: null,
+    properties: {max_features: `500`, default_match: `any`, load_strategy: `s`, vidi_layer_type: `t,v`, default_layer_type: `t`},
+    desc: null,
+    _uuid: `00000000-0000-4000-8000-0000000000${layer.sortId}`,
+    _schema: layer.schema,
+    _rel: layer.table,
+    _geometry_column: `the_geom`,
+    _pkey: `gid`,
+    _rel_type: `TABLE`,
+    _coord_dimension: 2,
+    _geom_type: layer.type,
+    _srid: 25832,
+    _authentication: `Write`,
+    _children: null,
+    _versioning: false,
+    _qgis: false,
+    base_layer: false,
+    not_queryable: false,
+    skip_conflict: false,
+    meta_url: null,
+    legend_url: null,
+    fields: {
+        gid: getV4Field(`gid`, `integer`, `integer`, true),
+        navn: getV4Field(`navn`, `character varying`, `character varying`),
+        the_geom: getV4Field(`the_geom`, `geometry`, `geometry(${layer.type === `POINT` ? `Point` : `MultiPolygon`},25832)`)
+    }
+});
+
+/**
+ * The map view of the schemata as the v4 API gives it: center and extent in EPSG:4326
+ */
+const MAP_VIEWS = {
+    public: {center: [9.9, 57.05], zoom: 11, extent: [9.75, 56.95, 10.05, 57.15], extent_restrict: null, zoom_restrict: null}
+};
+
+/**
+ * The options a client needs, as /api/v4/options gives them
+ */
+const OPTIONS = {
+    base_layers: [{id: `osm`, name: `OSM`}, {id: `stamenTonerLite`, name: `Stamen Toner Lite`}],
+    map_attribution: `Powered by <a href="http://geocloud.mapcentia.com">MapCentia</a> `,
+    sub_domains_for_tiles: null,
+    open_id: null,
+    client_keys: {bing: null, google: null, digital_globe: null, here: null}
+};
+
+/**
  * Answer of the settings API: extent, center and zoom for each schema, in EPSG:3857
  */
 const SETTINGS = {
@@ -226,4 +314,4 @@ const getBaseLayerScript = (host) => [
     `window.gc2Al='en_US'`
 ].join(`;\n`) + `;\n`;
 
-module.exports = {DATABASE, USER, LAYERS, SETTINGS, getMeta, getBaseLayerScript};
+module.exports = {DATABASE, USER, LAYERS, SETTINGS, MAP_VIEWS, OPTIONS, getMeta, getRelation, getBaseLayerScript};

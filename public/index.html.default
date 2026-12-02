@@ -77,7 +77,7 @@
 </script>
 <!-- Dynamic js -->
 <script src="/locale"></script>
-<script src="/api/baselayer"></script>
+<script src="/api/gc2/host"></script>
 <!-- Build -->
 <!-- build:js /js/build/all.min.js -->
 <script src="/node_modules/leaflet/dist/leaflet-src.js"></script>

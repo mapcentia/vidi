@@ -35,6 +35,8 @@ if (!config?.gc2?.host) {
 // GC2_HOST_OVERRIDE takes priority over the host in config. The tests use it to point Vidi at a fake GC2
 if (process.env.GC2_HOST_OVERRIDE) {
     config.gc2.host = process.env.GC2_HOST_OVERRIDE;
+    // The browser calls GC2 too, and must be pointed at the same one
+    config.gc2.publicHost = process.env.GC2_HOST_OVERRIDE;
 }
 if (!config?.gc2?.host) {
     console.error("No GC2 host set. Set it through the environment variable GC2_HOST or in config/config.js");

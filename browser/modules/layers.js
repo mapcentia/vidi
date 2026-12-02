@@ -292,19 +292,6 @@ module.exports = {
                     tiled
                 } = _self.getCachingDataForLayer(layerDescription, additionalURLParameters);
                 if (layer === layerKey) {
-                    let qgs;
-                    if (layerDescription.wmssource && layerDescription.wmssource.includes("qgis_mapserv")) {
-                        let searchParams = new URLSearchParams((new URL(layerDescription.wmssource)).search);
-                        let urlVars = {};
-                        for (let p of searchParams) {
-                            urlVars[p[0]] = p[1];
-                        }
-                        qgs = btoa(urlVars.map);
-                        // Composit QGIS layers has to go through MapServer
-                        if (urlVars?.LAYER?.split(',').length === 1) {
-                            additionalURLParameters.push(`qgs=${qgs}`);
-                        }
-                    }
                     const isBaseLayer = !!layerDescription.baselayer;
                     // MapLibre draws in web mercator and the projections set up for it in crs.js
                     const maplibre = window.vidiConfig.rasterLayersInMaplibre === true && !isBaseLayer

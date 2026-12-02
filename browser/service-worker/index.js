@@ -6,6 +6,15 @@
 
 const CACHE_NAME = 'vidi-static-cache';
 const API_ROUTES_START = 'api';
+// The v4 API of GC2, which the browser calls on the host of GC2
+const GC2_API_REG_EXP = /\/api\/v4\//;
+
+/**
+ * Tells if a request is for an API: the one of Vidi or the v4 API of GC2. Such a request is always made, with
+ * the headers it has (a token for one), and the cached answer is only used when the network fails. Other
+ * requests are for files, which are taken from the cache and requested by their URL alone.
+ */
+const isApiCall = (url) => new RegExp(self.registration.scope + API_ROUTES_START).test(url) || GC2_API_REG_EXP.test(url);
 const LOG = false;
 const LOG_FETCH_EVENTS = false;
 const LOG_OFFLINE_MODE_EVENTS = false;
@@ -954,6 +963,12 @@ self.addEventListener('fetch', (event) => {
         }
     });
 
+    // The browser calls the v4 API of GC2 directly, on the host of GC2. Reading goes the same way as the
+    // API of Vidi (isApiCall() below). Everything else, like fetching a token, must reach GC2 untouched.
+    if (GC2_API_REG_EXP.test(event.request.url) && event.request.method !== 'GET') {
+        requestShouldBeBypassed = true;
+    }
+
     // Range requests (e.g. PMTiles archives read in byte ranges) must reach the network
     // untouched. Below the request is re-created from the URL only, which drops the Range
     // header, so the whole file would be downloaded and cached instead of the requested part.
@@ -977,9 +992,8 @@ self.addEventListener('fetch', (event) => {
                 if (response) {
                     if (LOG_FETCH_EVENTS) console.log(`Service worker: request ${event.request.url} was found in cache`);
 
-                    let apiCallDetectionRegExp = new RegExp(self.registration.scope + API_ROUTES_START);
                     // API requests should not use the probably stalled cached copy if it is possible
-                    if (apiCallDetectionRegExp.test(cleanedRequestURL)) {
+                    if (isApiCall(cleanedRequestURL)) {
                         return queryAPI(cleanedRequestURL, event, response);
                     } else {
                         if (LOG_FETCH_EVENTS) console.log(`Service worker: in cache ${event.request.url}`);
@@ -988,9 +1002,8 @@ self.addEventListener('fetch', (event) => {
                 } else {
                     if (LOG_FETCH_EVENTS) console.log(`Service worker: request ${event.request.url} was not found in cache`);
 
-                    let apiCallDetectionRegExp = new RegExp(self.registration.scope + API_ROUTES_START);
                     // API requests should not use the probably stalled cached copy if it is possible
-                    if (apiCallDetectionRegExp.test(cleanedRequestURL)) {
+                    if (isApiCall(cleanedRequestURL)) {
                         return queryAPI(cleanedRequestURL, event, response);
                     } else {
                         // Checking if the request is eligible for caching

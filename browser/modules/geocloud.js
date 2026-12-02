@@ -1321,7 +1321,8 @@ geocloud = (function () {
                 lControl = L.control.layers([], []);
                 this.layerControl = lControl;
                 this.map.addControl(lControl);
-                this.map.attributionControl.setPrefix(attribution);
+                // The attribution of GC2 is fetched after this file is loaded, so it's read here
+                this.map.attributionControl.setPrefix(window.mapAttribution === undefined ? attribution : window.mapAttribution);
                 break;
         }
         var _map = this.map;

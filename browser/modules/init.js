@@ -9,6 +9,7 @@
 let modules;
 let tmpl;
 const urlparser = require('./../modules/urlparser');
+const gc2Client = require('./gc2Client');
 const urlVars = urlparser.urlVars;
 let backboneEvents;
 let utils;
@@ -44,6 +45,10 @@ module.exports = {
      */
     init: function () {
         let me = this, configFile, stop = false;
+        // The options of GC2 (base layers, attribution, keys) are fetched while the configuration is, and
+        // must be there before the map is set up
+        const gc2Options = gc2Client.loadOptions();
+        const renderWhenReady = () => gc2Options.then(() => me.render());
         // Set default config
         const defaults = {
             schemata: [],
@@ -224,13 +229,13 @@ module.exports = {
                         stop = true;
                         loadConfig();
                     } else {
-                        me.render();
+                        renderWhenReady();
                     }
                 } else {
-                    me.render();
+                    renderWhenReady();
                 }
             }).done(function () {
-                me.render();
+                renderWhenReady();
             });
         };
 
@@ -277,7 +282,7 @@ module.exports = {
         if (configFile) {
             loadConfig();
         } else {
-            me.render();
+            renderWhenReady();
         }
     },
 

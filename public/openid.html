@@ -2,8 +2,9 @@
 <html lang="da">
 <head>
     <title>Vidi signin</title>
-    <script src="/api/baselayer"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@centia-io/sdk@0.0.57/dist/centia-io-sdk.umd.js"></script>
+    <!-- Tells where GC2 is (window.gc2host) -->
+    <script src="/api/gc2/host"></script>
+    <script src="/node_modules/@mapcentia/gc2-sdk/dist/gc2-sdk.umd.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
             integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
             crossorigin="anonymous"></script>
@@ -15,27 +16,36 @@
 
 </div>
 <script>
+(async () => {
     // Deafult to GC2 OAuth2 configuration
     const DEFAULTS = {
         redirectUri: window.location.origin + '/openid.html',
         clientId: 'gc2-cli',
-        host: window.gc2Options.host,
+        host: window.gc2host,
     };
+    // The options of GC2 have the configuration of an external OpenID provider, if one is set up
+    let oidc = null;
+    try {
+        const response = await fetch(window.gc2host + '/api/v4/options');
+        if (response.ok) {
+            oidc = (await response.json()).open_id;
+        }
+    } catch (e) {
+        console.warn('Could not get the options of GC2', e);
+    }
     const extractOidcConfig = () => {
-        const oidc = window.gc2Options?.openIdConfig;
-        const redirectUri = oidc?.redirectUris?.vidi ?? DEFAULTS.redirectUri;
-        // const redirectUri = "http://localhost:3000/openid.html";
-        const clientId = oidc?.clientId ?? DEFAULTS.clientId;
+        const redirectUri = oidc?.redirect_uris?.vidi ?? DEFAULTS.redirectUri;
+        const clientId = oidc?.client_id ?? DEFAULTS.clientId;
         const host = oidc?.host ?? DEFAULTS.host;
-        const tokenUri = oidc?.tokenUri ?? undefined;
-        const authUri = oidc?.authUri ?? undefined;
-        const logoutUri = oidc?.logoutUri ?? undefined;
+        const tokenUri = oidc?.token_uri ?? undefined;
+        const authUri = oidc?.auth_uri ?? undefined;
+        const logoutUri = oidc?.logout_uri ?? undefined;
         const scope = oidc?.scope ?? DEFAULTS.scope;
         return {redirectUri, clientId, host, tokenUri, authUri, scope, logoutUri};
     }
 
     const oidcConfig = extractOidcConfig()
-    const codeFlow = new CentiaSDK.CodeFlow(oidcConfig)
+    const codeFlow = new GC2SDK.CodeFlow(oidcConfig)
 
     // Minimal JWT decoder (payload only)
     function jwtDecode(token) {
@@ -70,7 +80,8 @@
             headers: {"Content-Type": "application/json;charset=UTF-8",},
             body: JSON.stringify({nonce, token, database: selectedDb, superuser: superuserLogin}),
         }).then(res => res.json()).then(data => {
-            codeFlow.clear()
+            // The tokens are kept. The application reads them from the storage of the browser and uses them
+            // for the v4 API of GC2 (browser/modules/gc2Client.js).
             document.querySelector('#container').innerHTML = 'Signed in'
             try {
                 // Notify opener if present
@@ -244,6 +255,7 @@
             data.databases.map(item => item.screenname)
         )
     }
+})();
 </script>
 </body>
 

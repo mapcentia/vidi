@@ -7,6 +7,20 @@ and this project adheres to [CalVer](https://calver.org/).
 
 ## [UNRELEASED] - 2026-26-11
 ### Changed
+- First step of the move to the v4 API of GC2 (see `MIGRATION_V4.md`; Vidi is not ready for production
+  before all of it is moved). The browser now fetches the options of GC2 (base layers, attribution, keys),
+  meta data and the map view of a schema from GC2 itself with `@mapcentia/gc2-sdk`, and no longer through
+  the proxies `/api/baselayer`, `/api/meta` and `/api/setting`. The other calls still go through the
+  proxies.
+  - The browser has to be able to reach GC2. Vidi tells it the address with the new route
+    `/api/gc2/host`. Set the new option `gc2.publicHost` in `config/config.js` when browsers reach GC2 at
+    another address than the server does (`gc2.host`).
+  - The token from the sign in is kept in the browser and used for meta data, so a signed in user gets
+    the layers that need a login. It's renewed when it expires, and the user is signed out with a
+    message when it can't be. The session on the server is still started, for the proxies. Sign in
+    through an external OpenID provider is not moved yet.
+  - The service worker handles requests for the v4 API of GC2 like the API of Vidi: they are always
+    made, with their headers, and the cache is only used when the network fails.
 - Vector tile (MVT) and WebGL layers are drawn by MapLibre GL JS instead of the Leaflet plugins
   `Leaflet.VectorGrid` and `Leaflet.glify`, which are removed from the build. All MapLibre layers,
   including base layers of type `MVT`, are drawn in one shared MapLibre map with a single WebGL
@@ -66,6 +80,9 @@ and this project adheres to [CalVer](https://calver.org/).
   for just these layers first, which is much faster than for whole schemata.
 - The layer tree no longer waits one second before it switches on the active layers and reports that it's
   ready.
+- The `qgs` parameter is no longer sent with the WMS requests for layers drawn by QGIS Server. GC2 finds
+  the QGIS project itself and never read the parameter, so the path of the project file on the server no
+  longer has to be known by the client.
 - WebGL layers are drawn progressively while their features arrive. The features are handed over to
   MapLibre every 100 ms instead of 5000 at a time, so layers with fewer features no longer show up all at
   once at the end. The proxy for SQL tells the compression to send what it has of an NDJSON response:

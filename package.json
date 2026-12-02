@@ -80,6 +80,7 @@
   "dependencies": {
     "@googlemaps/js-api-loader": "^1.16.2",
     "@mapcentia/gc2-js-client": "^0.0.12",
+    "@mapcentia/gc2-sdk": "file:../gc2-js-sdk",
     "@maplibre/maplibre-gl-leaflet": "^0.1.4",
     "@rjsf/core": "^6.4.1",
     "@rjsf/react-bootstrap": "^6.4.1",

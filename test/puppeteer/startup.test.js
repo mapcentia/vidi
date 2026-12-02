@@ -2,7 +2,8 @@
  * Tests of the start up of the application: with and without an anchor in the URL, with layers in the
  * anchor, with activeLayers from a run-time configuration and with a state snapshot.
  *
- * The request for meta data of the schema is held back until the test lets it go. That way the tests can
+ * The request for meta data of the schema, which the browser sends to the v4 API of GC2, is held back until
+ * the test lets it go. That way the tests can
  * tell what is ready before meta data is loaded (the map and the layers that are known at start up) without
  * depending on how fast the server answers.
  *
@@ -82,7 +83,7 @@ const openApp = async (url, options = {}) => {
             page.vectorRequests.push({metaIsReleased: page.metaIsReleased});
         }
         // Meta data of the whole schema, and not of single layers
-        const metaPath = `/api/meta/${helpers.DATABASE}/`;
+        const metaPath = `/api/v4/meta/database/${helpers.DATABASE}/`;
         if (path.indexOf(metaPath) !== -1 && path.split(metaPath)[1].split(`,`).indexOf(SCHEMA) !== -1) {
             page.metaIsRequested = true;
             metaHold.then(() => request.continue());
@@ -96,7 +97,7 @@ const openApp = async (url, options = {}) => {
     });
     page.on(`requestfinished`, request => {
         const path = decodeURIComponent(new URL(request.url()).pathname);
-        const metaPath = `/api/meta/${helpers.DATABASE}/`;
+        const metaPath = `/api/v4/meta/database/${helpers.DATABASE}/`;
         if (path.indexOf(metaPath) !== -1 && path.split(metaPath)[1].split(`,`).indexOf(SCHEMA) !== -1) {
             page.metaIsLoaded = true;
         }

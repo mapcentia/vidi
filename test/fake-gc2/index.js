@@ -7,7 +7,8 @@
  *   node test/fake-gc2/index.js 3098
  *   GC2_HOST_OVERRIDE=http://127.0.0.1:3098 PORT=3099 node index.js
  *
- * What it covers: meta data, settings, base layers, legend, configurations, sessions, the key-value store
+ * What it covers: the options, meta data and map views of the v4 API, and of the older API: meta data,
+ * settings, base layers, legend, configurations, sessions, the key-value store
  * (also used for state snapshots), SQL, search and the map images of layers. Calls it doesn't know are
  * answered with 404 and written to the console, so a missing one is easy to spot.
  *
@@ -15,7 +16,7 @@
  */
 
 const http = require(`http`);
-const {DATABASE, USER, LAYERS, SETTINGS, getMeta, getBaseLayerScript} = require(`./fixtures`);
+const {DATABASE, USER, LAYERS, SETTINGS, MAP_VIEWS, OPTIONS, getMeta, getRelation, getBaseLayerScript} = require(`./fixtures`);
 const {getImage} = require(`./png`);
 
 const base64urlEncode = (string) => Buffer.from(string).toString(`base64`)
@@ -59,6 +60,18 @@ const create = () => {
     const getMetaFor = (query) => {
         const asked = query.split(`,`).map(e => e.trim()).filter(e => e !== ``);
         return LAYERS.filter(layer => asked.indexOf(layer.schema) !== -1 || asked.indexOf(getLayerKey(layer)) !== -1).map(getMeta);
+    };
+
+    /**
+     * The same in the shape of the v4 API: relations keyed by "schema.table"
+     */
+    const getRelationsFor = (query) => {
+        const asked = query.split(`,`).map(e => e.trim()).filter(e => e !== ``);
+        const relations = {};
+        LAYERS.filter(layer => asked.indexOf(layer.schema) !== -1 || asked.indexOf(getLayerKey(layer)) !== -1).forEach(layer => {
+            relations[getLayerKey(layer)] = getRelation(layer);
+        });
+        return {relations};
     };
 
     /**
@@ -163,7 +176,12 @@ const create = () => {
         const path = decodeURIComponent(url.pathname).replace(/\/+$/, ``);
         const parts = path.split(`/`).filter(e => e !== ``);
         const wantsText = (req.headers.accept || ``).indexOf(`text/plain`) !== -1;
-        const headers = {'Access-Control-Allow-Origin': `*`, 'Cache-Control': `no-store`};
+        const headers = {
+            'Access-Control-Allow-Origin': `*`,
+            'Access-Control-Allow-Headers': `Origin, Content-Type, Authorization, Accept`,
+            'Access-Control-Allow-Methods': `GET, POST, PUT, PATCH, DELETE, OPTIONS`,
+            'Cache-Control': `no-store`
+        };
         const send = (status, data) => {
             res.writeHead(status, {...headers, 'Content-Type': `application/json; charset=utf-8`});
             res.end(JSON.stringify(data));
@@ -205,6 +223,20 @@ const create = () => {
             const asked = (url.searchParams.get(`l`) || ``).split(`;`).filter(e => e !== ``);
             return send(200, asked.filter(id => LAYERS.some(layer => getLayerKey(layer) === id.replace(/^[a-z]+:/, ``)))
                 .map(id => ({id, classes: [{name: id.split(`.`)[1], expression: null, img: icon}]})));
+        }
+        // The v4 API, which the browser calls directly. The fake has no tokens to hand out, so the routes
+        // that need one answer as GC2 does without one.
+        if (version === `v4` && resource === `options`) {
+            return send(200, OPTIONS);
+        }
+        if (version === `v4` && resource === `meta` && rest[0] === `database`) {
+            return send(200, getRelationsFor(rest.slice(2).join(`/`)));
+        }
+        if (version === `v4` && resource === `map` && rest[0] === `database` && rest[2] === `schema`) {
+            return send(200, MAP_VIEWS[rest[3]] || {center: null, zoom: null, extent: null, extent_restrict: null, zoom_restrict: null});
+        }
+        if (version === `v4`) {
+            return send(401, {success: false, message: `No token in header`, code: 401, errorCode: `MISSING_TOKEN`});
         }
         if (version === `v2` && resource === `configuration`) {
             return send(200, {data: [], success: true});

@@ -16,11 +16,13 @@ https://travis-ci.org/sashuk/vidi
 PUPPETEER_EXECUTABLE_PATH="/path/to/chrome" VIDI_TEST_LAYER=public.my_layer npx mocha test/puppeteer/bootstrap.js -t 100000 test/puppeteer/crossMultiSelect.test.js
 ```
 
+`test/puppeteer/v4.test.js` tests the parts that are moved to the v4 API of GC2 (see `MIGRATION_V4.md`): that the browser fetches options, meta data and the map view from GC2 itself and not through the proxies. `test/unit/metaAdapter.test.js` tests the translation of meta data from v4 to the shape the rest of Vidi reads. Signing in is not covered by a test: it takes the sign in page of a real GC2.
+
 ### The fake GC2
 
 `test/setup.js` is the first file on the command line of mocha for the API and puppeteer suites. It starts the fake GC2 in `test/fake-gc2` on port 3098 and a Vidi on port 3099 that is pointed at it with `GC2_HOST_OVERRIDE`, and stops both when the tests are done. The output of that Vidi is written to `vidi-test-server.log` in the temp directory of the system.
 
-The fake GC2 answers the calls Vidi makes to GC2 in the formats GC2 uses: meta data, settings, base layers, legend, configurations, sessions (`mydb`/`hawk2000`), the key-value store (also used for state snapshots), SQL for vector layers, and map images. Its data is in `test/fake-gc2/fixtures.js`: the layers `public.punkt` and `public.planer` in the group "Test" and `public.omraader` in the group "Andet", with features around 9.9, 57.05. The key-value store is kept in memory and is empty at each run.
+The fake GC2 answers the calls Vidi makes to GC2 in the formats GC2 uses. Of the v4 API, which the browser calls directly: options, meta data and map views, all without a token (it has no sign in). Of the older API, which the proxies of Vidi call: meta data, settings, base layers, legend, configurations, sessions (`mydb`/`hawk2000`), the key-value store (also used for state snapshots), SQL for vector layers, and map images. Its data is in `test/fake-gc2/fixtures.js`: the layers `public.punkt` and `public.planer` in the group "Test" and `public.omraader` in the group "Andet", with features around 9.9, 57.05. The key-value store is kept in memory and is empty at each run.
 
 What it does not do:
 

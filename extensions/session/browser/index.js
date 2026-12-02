@@ -19,6 +19,10 @@ const React = require("react");
 const {createRoot} = require("react-dom/client");
 let authWin;
 const config = require('../../../config/config.js');
+const gc2Client = require('../../../browser/modules/gc2Client');
+
+// Auto login starts the session on the server with a password, so there is no token in the browser
+const AUTO_LOGIN = !!config?.extensionConfig?.session?.autoLogin;
 
 // Seconds between checks of whether the session is still alive. 0 turns the check off
 const CHECK_INTERVAL = config?.extensionConfig?.session?.checkInterval ?? 60;
@@ -41,6 +45,11 @@ const startSessionCheck = (parent) => {
             }
         }).catch(() => {
         });
+        // Renews the token for the v4 API of GC2 when it's about to expire. If it can't be renewed, the
+        // listener set up in set() ends the session.
+        if (!AUTO_LOGIN) {
+            gc2Client.getAccessToken();
+        }
     }, CHECK_INTERVAL * 1000);
 };
 
@@ -56,7 +65,7 @@ const stopSessionCheck = () => {
  */
 const setSignedOut = (parent) => {
     stopSessionCheck();
-    localStorage.removeItem('gc2_tokens')
+    gc2Client.clearTokens();
     backboneEvents.get().trigger(`session:authChange`, false);
     if (sessionInstance) {
         sessionInstance.setState({
@@ -75,9 +84,25 @@ const setSignedOut = (parent) => {
 };
 
 /**
+ * Ends the session on the server and tells the user. The session on the server (used by the proxies of
+ * Vidi) and the token (used for the v4 API of GC2) must go together: with only one of them the user would
+ * look signed in, but not see the layers that need a login.
+ */
+const endSession = (parent) => {
+    fetch("/api/session/stop").catch(() => {
+    }).then(() => {
+        sessionExpired(parent);
+    });
+};
+
+/**
  * The session died without the user signing out: reset the interface and tell the user
  */
 const sessionExpired = (parent) => {
+    // Already handled: the session on the server and the token can both tell that the user is signed out
+    if (checkTimer === null && userName === null && sessionInstance && !sessionInstance.authenticated()) {
+        return;
+    }
     setSignedOut(parent);
     let el = document.getElementById(EXPIRED_MODAL_ID);
     if (!el) {
@@ -116,6 +141,12 @@ module.exports = {
         backboneEvents = o.backboneEvents;
         layerTree = o.layerTree;
         anchor = o.anchor;
+        // The token can't be renewed any more
+        gc2Client.onExpired(() => {
+            if (!AUTO_LOGIN && sessionInstance && sessionInstance.authenticated()) {
+                endSession(parent);
+            }
+        });
         window.addEventListener("message", (event) => {
             if (event.data.type === 'gc2-auth-complete') {
                 const data = event.data.data;
@@ -227,6 +258,26 @@ module.exports = {
                     url: "/api/session/status",
                     type: "GET",
                     success: function (data) {
+                        // A session without a token that works can't be used: see endSession()
+                        if (data.status.authenticated && !AUTO_LOGIN && !gc2Client.hasUsableTokens()) {
+                            isStatusChecked = true;
+                            me.setState({auth: true});
+                            endSession(parent);
+                            return;
+                        }
+                        // And a token without a session is left over from a session that has ended
+                        if (!data.status.authenticated && gc2Client.hasTokens()) {
+                            gc2Client.clearTokens();
+                            // Meta data may have been fetched with the token already. Fetch it again as
+                            // anonymous when the layer tree is built.
+                            (function poll() {
+                                if (!layerTree.isBeingBuilt()) {
+                                    backboneEvents.get().trigger("refresh:meta");
+                                } else {
+                                    setTimeout(() => poll(), 100)
+                                }
+                            }())
+                        }
                         if (data.status.authenticated) {
                             backboneEvents.get().trigger(`session:authChange`, true);
                             me.setState({sessionScreenName: data.status.screen_name});

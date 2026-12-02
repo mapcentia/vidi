@@ -1,0 +1,276 @@
+# Migration plan: from GC2's v1/v2 API to v4 and @mapcentia/gc2-sdk
+
+Status: plan, written 2026-12-02. Nothing in it is implemented.
+
+The goal is to let the browser talk to GC2's token based v4 API through `@mapcentia/gc2-sdk`, so the Node
+proxies under `/api/*` are no longer needed, except the one for the images of protected Leaflet layers. Anonymous use of Vidi must keep working.
+
+The plan is based on a read-through of Vidi's calls to GC2, the v4 code in geocloud2 and version 0.3.13 of
+the SDK. Most of it has not been tried out, so the findings about v4 should be confirmed before work starts
+on the part they concern.
+
+The list of gaps was gone through again on 2026-12-02 against the local build of the SDK
+(`gc2-js-sdk/dist`) and the GC2 on `localhost:8080`. What was checked against the running GC2 is marked
+"verified" below.
+
+## Status
+
+Done on the branch `feature/v4-migration` (2026-12-02):
+
+The SDK is the local build of version 0.3.14 (`"@mapcentia/gc2-sdk": "file:../gc2-js-sdk"` in `package.json`),
+which has `getOptions()`, `getMapPublic()` and `getMetaDataPublic()`. It takes a checkout of gc2-js-sdk next to
+this repo, so the dependency has to be changed to the released version before the branch is merged.
+
+| Part | Now | Still on the proxies |
+|---|---|---|
+| Options of GC2 | `GET /api/v4/options` from the browser (`browser/modules/gc2Client.js`), put in the global variables the v1 script set | |
+| Map view of a schema | `GET /api/v4/map/database/{db}/schema/{schema}` (`browser/modules/setting.js`), with `extent_restrict` to lock the map | |
+| Meta data | `GET /api/v4/meta/database/{db}/{query}` without a token and `GET /api/v4/meta/{query}` with one, translated to the shape of v1 by `browser/modules/metaAdapter.js` | A print fetches meta data through `/api/meta`, as the browser on the server has the session and not the token. `conflictSearch` fetches it on the server |
+| Sign in | The token of the code flow is kept (`public/openid.html`) and renewed (`gc2Client.js`), and the session extension ends the session when it can't be | The session on the server is still started with `/api/v2/session/token`, for the proxies. External OpenID providers are not moved |
+| Where GC2 is | `/api/gc2/host` on the Vidi server, from `gc2.publicHost` or `gc2.host` | |
+
+Everything else (SQL, map images, legend, key-value and snapshots, features, search, configurations) is
+unchanged and goes through the proxies.
+
+What was found on the way:
+
+- **The service worker** took requests for the host of GC2 as files: it dropped the `Authorization` header and
+  answered from the cache first. Requests for `/api/v4/` are handled as API calls now.
+- **Requests without a token must have no content type**, or the browser sends a preflight for each.
+- **A layer whose `fieldconf` in v1 has columns but nothing switched on** showed no columns in feature info.
+  v4 can't tell that from a layer without settings, so such a layer shows all columns now (4 of the 143
+  layers in `public` and `geodanmark` of the test database). For those 143 layers everything else Vidi reads
+  is the same in v1 and in the translation of v4.
+- **Empty properties** of a layer (`""` and `false`) are left out by v4, where v1 had them.
+
+## Where we are
+
+- The browser calls about 15 proxy routes in Node (`controllers/gc2/*.js`, `extensions/session/server`).
+  They add the PHP session cookie (`PHPSESSID`), the API key or `user@db` for sub-users, and call v1/v2.
+- Login already uses OAuth: `public/openid.html` gets a token with `CodeFlow` (the old `@centia-io/sdk`
+  0.0.57 from a CDN), trades it for a server session at `/api/session/start` and throws the token away.
+- No request from the browser carries an `Authorization` header today.
+- `@mapcentia/gc2-js-client` is a dependency in `package.json`, but it looks unused.
+- The SDK covers most of what Vidi needs: `CodeFlow`, `GuestFlow`, `Meta`, `Sql`, `SqlNoToken`, `Ows`,
+  `Mapcache`, `Legends`, `Configurations`, `Keyvalue`, `Features`, `Search`, `Maps`.
+
+### What the proxies call today
+
+| Vidi route | GC2 | Auth added by the proxy |
+|---|---|---|
+| `/api/meta/:db/:schema` | `GET /api/v1/meta` | session cookie |
+| `/api/setting/:db/:schema` | `GET /api/v1/setting` | none |
+| `/api/baselayer` | `GET /api/v1/baselayerjs` | none |
+| `/api/legend/:db` | `GET /api/v1/legend/json` | session cookie |
+| `/api/gc2/config/:db/:id?` | `GET /api/v2/configuration` | session cookie |
+| `/api/sql/:db`, `/api/sql/nocache/:db` | `POST /api/v2/sql` or `/api/v2/sqlwrapper` | API key, `user@db` |
+| `/api/bulk/:db` | `POST /api/v2/sql` | API key, `user@db` |
+| `/api/feature/:db/:layer/:param` | `/api/v2/feature` | session cookie, API key, `user@db` |
+| `/api/elasticsearch/search/...` | `POST /api/v2/elasticsearch/search` | none |
+| `/api/key-value/:db/:key?` | `/api/v2/keyvalue` | none |
+| `/api/state-snapshots/...` | `/api/v2/keyvalue` | none to GC2; ownership is checked in Vidi |
+| `/api/wms/...`, `/api/mapcache/...` | `/wms`, `/mapcache` | session cookie, `user@db` |
+| `/api/session/start`, `status`, `check`, `stop` | `/api/v2/session/*` | - |
+
+Server code that is more than a proxy: `conflictSearch` (builds SQL on the server), `symbols`, print and
+static PNG (a headless browser that loads Vidi), and the SQL proxy's stored results and Excel download.
+
+## Anonymous use in v4
+
+Without a token only reading works: public meta data, SQL as the default user of the database, WMS, MVT and
+MapCache, legends and published configurations.
+
+Everything else needs a token. An anonymous visitor can get one with `GuestFlow`
+(`POST /api/v4/oauth/guest`), which is issued for the default user of the database. That requires a default
+user and a public OAuth client in each database. Without a default user the public SQL endpoint doesn't work
+either (404 `NO_DEFAULT_USER_FOUND`).
+
+## Gaps in v4 that have to be closed in GC2 first
+
+| Need in Vidi | Status in v4 |
+|---|---|
+| Anonymous state snapshots | All guests are the same default user, so they can read, overwrite and delete each other's. Today the ownership (browser id cookie or user) is enforced in Vidi's proxy |
+| Protected layers as map images | The token is only read from the `Authorization` header, which `<img>` and Leaflet's tile layers can't send. Solved in Vidi and not in GC2, see "Protected layers as images" |
+| Login with an external OpenID provider (`/api/v2/session/token`) | No replacement found |
+| Preflight requests | The `OPTIONS` answers have no `Access-Control-Max-Age`, so each request with a token costs a preflight |
+| Rate limit | 120 calls a minute for each token by default (1200 for OWS). Too low for a map client, so it has to be configured. Calls without a token are not limited |
+| Symbols, search | Need a token; a guest token is enough for symbols, search is only allowed in `public`, the user's own schema and `publicSchemas` |
+
+### Closed since the first version of the list
+
+- **Extent, center and zoom of a schema.** There is a public route now,
+  `GET /api/v4/map/database/{database}/schema/{schema}`, and `getMapPublic()` in the SDK. It answers without a
+  token for `public` and for other schemata (verified). Neither is released yet: the route is not committed in
+  geocloud2, and the SDK change is not committed and has no new version number.
+- **Settings of columns.** The public meta has them under `fields`: `alias`, `queryable`, `mouseover`,
+  `searchable`, `filter`, `link`, `image`, `template` and so on (verified). An adapter can make the
+  `fieldconf` of v1 from them.
+- **Settings of layers.** `base_layer`, `tile_cache`, `not_queryable`, `enable_sql_filter`, `legend_url`,
+  `feature_id`, `meta_url`, `skip_conflict`, `enable_ows` and `editable` are in the public meta, also when
+  they are not set (verified). `single_tile` is a property in `meta` of a layer and comes along in
+  `properties`.
+- **`wmssource`, `versioning` and `children`.** `wms_source`, `_versioning` and `_children` are in the public
+  meta now (verified on `geodanmark.bygning` and `public.versionering`; no layer in the test database has
+  child layers, so `_children` is only seen as an empty key). The changes are not committed in geocloud2.
+- **Base layers and `gc2Options`.** `GET /api/v4/options` replaces `baselayerjs`, see "The replacement for
+  `baselayerjs`".
+- **Restricted extent of a schema.** `extent_restrict` (EPSG:4326) and `zoom_restrict` are in the map view of
+  v4 (geocloud2 branch `feat/map-restrict`, not committed). Vidi locks the map to the first, as it did with
+  `extentrestricts` of v1 (verified on the schema `adsdd`, which has one, and on `public`, which has none).
+- **Missing token.** Answered with 401 and the error code `MISSING_TOKEN` now, and so is an invalid token
+  (verified). The answer has no `WWW-Authenticate` header.
+
+### Narrowed in GC2
+
+The public meta is cut down to what a client needs (geocloud2 branch `feat/meta-public-trim`, not committed;
+verified on `localhost:8080`). For each relation it has, always with all the names:
+
+- **Description:** `title`, `abstract`, `group`, `sort_id`, `tags`, `properties`, `fields`.
+- **Read-only:** `desc`, `_uuid`, `_schema`, `_rel`, `_geometry_column`, `_pkey`, `_rel_type`,
+  `_coord_dimension`, `_geom_type`, `_srid`, `_authentication`, `_children`, `_versioning`, `_qgis`.
+- **Settings:** `base_layer`, `not_queryable`, `skip_conflict`, `meta_url`, `legend_url`.
+
+Closed in the public meta, as Vidi doesn't read them: `authentication` (use `_authentication`), `enable_ows`,
+`editable`, `tile_cache`, `enable_sql_filter`, `note`, `feature_id` and `elasticsearch`, and for the owner
+only: `wms_source`, `wms_client_epsgs`, `bitmap_source` and `trigger_table`.
+
+`wms_source` is replaced by `_qgis`, which is true when the layer is drawn by QGIS Server. Vidi read the URL
+in `browser/modules/layers.js` to send the path of the project file back to WMS as `qgs=`. GC2 doesn't read
+that parameter: a QGIS layer gives the same image, byte for byte, with and without it, through `/wms` and
+through `/api/v4/ows` (tried out on `geodanmark.bygning`, without filters). So Vidi can drop `qgs=` and the
+check for composite layers that only controls it, and needs `_qgis` for nothing else at the moment.
+
+### The replacement for `baselayerjs`
+
+`GET /api/v4/options` answers without a token with JSON (geocloud2 branch `feat/options-v4`, not committed;
+verified on `localhost:8080`). There is no database in the path: the settings are those of the server and the
+same for all databases, as they were in `baselayerjs`. All five names are always there:
+
+| In the answer | Replaces |
+|---|---|
+| `base_layers` | `window.setBaseLayers`, the same objects |
+| `map_attribution` | `window.mapAttribution` |
+| `sub_domains_for_tiles` | `gc2Options.subDomainsForTiles` |
+| `open_id` (`client_id`, `host`, `auth_uri`, `token_uri`, `logout_uri`, `metadata_uri`, `scope`, `redirect_uris.vidi`), or null | `gc2Options.openIdConfig`, with the names in snake case |
+| `client_keys` (`bing`, `google`, `digital_globe`, `here.app_id`, `here.app_code`) | `window.bingApiKey`, `window.googleApiKey`, `window.digitalGlobeKey`, `gc2Options.hereApp` |
+
+That is everything Vidi reads from the script, apart from `gc2Options.host`, which Vidi knows as the address
+it calls. The base layers, the attribution and the keys are the same as in `baselayerjs` (compared). `open_id`
+is null on the test server, where no OpenID is set up, so that part is not tried out.
+
+In Vidi the names change: `openIdConfig.clientId` becomes `open_id.client_id` and so on (`public/openid.html`
+and `extensions/session/browser/index.js`), and `hereApp.App_Id` becomes `client_keys.here.app_id`. Today the
+script is loaded with a `<script>` tag before the application, so the values are there when it starts. With
+JSON they have to be fetched before the map is set up, without delaying the start.
+
+### Protected layers as images
+
+Chosen way (2026-12-02):
+
+1. **Keep the Node proxy for protected Leaflet layers** (`/api/wms`, `/api/mapcache`) for now. The requests
+   for images go to Vidi's own domain, so there is no CORS, no extra requests and no dependence on a service
+   worker or WebGL, and the Leaflet code is left as it is. The proxy has to know the token: the browser hands
+   it to Vidi, which sets it in a `HttpOnly; Secure` cookie on its own domain, and the proxy reads it there
+   and sends it to GC2 as a Bearer token. That needs no session on the server, so `express-session` and Redis
+   can still go. The meta data tells which layers need login (`_authentication`), so open layers can be
+   fetched straight from GC2 and only protected ones go through the proxy.
+2. **Add the header in MapLibre.** `transformRequest` can put headers on all requests of MapLibre (tiles,
+   vector tiles, GeoJSON sources, sprites). Vidi sets one already in `browser/modules/maplibreLayers.js` to
+   rewrite tile URLs for MapCache, and it can return the `Authorization` header for requests to the GC2 host
+   too. That covers vector tile and WebGL layers.
+3. **Later, maybe:** draw protected raster layers through MapLibre (`MaplibreRasterLayer`, which exists
+   after the MapLibre layers work) and remove the proxy. To be decided when it's tried out that the layers
+   behave the same there (the check for data in the view, UTF grid, print).
+
+What is known about the ways, none of them tried out:
+
+| Way | Change in Vidi | Extra requests | Works embedded | Needs |
+|---|---|---|---|---|
+| Node proxy with the token in a cookie | small | no | hardly in Safari and Firefox | Node in the path of the tiles |
+| MapLibre with the header | medium | yes | yes | WebGL |
+| Service worker that adds the header | medium | yes | yes | a service worker that controls the page |
+| Cookie from GC2 | none | no | no | Vidi and GC2 on the same site |
+
+- **Extra requests:** an `Authorization` header on a request to another origin makes the browser send an
+  `OPTIONS` request first, once for each URL, and each tile has its own URL. A request with a cookie doesn't.
+- **Embedded:** in a frame on another site a cookie is a third party cookie, which Safari and Firefox block
+  and Chrome restricts. That goes for Vidi's own cookie too, so a login in an embedded Vidi probably has the
+  same limit today (not tried out).
+- **Service worker:** it sees the `<img>` requests of Leaflet and can replace them by requests with the
+  header, but it doesn't always control the page (first visit, hard reload, private mode in Firefox, Vidi on
+  `http`), the token has to be handed to it and kept in IndexedDB, and today it skips `/wms/` and
+  `/mapcache/`.
+- **Cookie from GC2:** works when Vidi and GC2 are on the same site (the same registrable domain, like
+  `vidi.example.dk` and `gc2.example.dk`) with `HttpOnly; Secure; SameSite=Lax`. Across sites it takes
+  `SameSite=None`, which makes it a third party cookie. Not needed with the chosen way.
+
+## Phases
+
+1. **Clarification and work in GC2.** Close the gaps above and decide where anonymous snapshots live (see
+   "Decisions").
+2. **Foundation in Vidi.** Bundle the SDK (it replaces the CDN copy in `openid.html` and
+   `@mapcentia/gc2-js-client`). Add a core module that owns the client and the token: a guest token at start
+   up, `CodeFlow` at login, and renewal. A config option selects v2 or v4, so both ways can run side by side
+   until the last phase. The fake GC2 (`test/fake-gc2`) gets the v4 endpoints, and `npm run test:gc2` becomes
+   the contract test against a real GC2.
+3. **Anonymous reading.** Move one module at a time: meta data, legend, configurations, extent, tiles (OWS
+   and MapCache URLs), SQL (vector layers, WebGL NDJSON, feature info) and search. An adapter translates the
+   answers of v4 to the shapes the modules use today (`relations` to the `data` array of meta, for one), so
+   the many call sites stay as they are.
+4. **Login.** Keep the token in the browser instead of trading it for a session. Protected layers: the
+   proxy for `/api/wms` and `/api/mapcache` stays and gets the token from a cookie, and MapLibre gets the
+   header through `transformRequest` (see "Protected layers as images"). Sub-users follow from the token, so
+   the `user@db` rewrite goes away. The session check becomes handling of an expired token.
+5. **Writing.** The editor (`Features` or WFS-T), state snapshots and symbols.
+6. **What is more than a proxy.**
+   - Print and static PNG: the headless browser has to get the user's token. Today it gets the session
+     cookie in the URL.
+   - `conflictSearch`, which builds SQL on the server and reports progress over socket.io.
+   - Stored SQL results and Excel download in the SQL proxy.
+   - The service worker: it caches `/api/*` and has offline handling keyed on `/api/sql`, which has to follow
+     the calls to GC2's own URLs on another origin.
+   - Extensions that call `/api/sql` and the other proxies.
+7. **Clean up.** Remove the proxies except the one for protected Leaflet layers, `express-session` and Redis,
+   the v2 way and the config option. Node keeps serving files, templates, print, the run-time config files
+   (`configUrl`) and the images of protected Leaflet layers.
+
+## Risks
+
+- **Extensions of third parties** call the proxies directly, so the proxies should live on as a deprecated
+  compatibility layer for a period.
+- **CORS:** each GC2 installation has to allow the origin of Vidi with the `Authorization` header
+  (`AccessControlAllowOrigin` in GC2's `App.php`).
+- **Life time of tokens:** one hour for the access token and 24 hours for renewal. A Vidi that is left open
+  must be able to renew, and otherwise fall back to guest and tell the user (as the session check does now).
+- **Danish search** calls `dk.gc2.io` anonymously on v2 (search and SQL) and needs a guest token of its own
+  there.
+- **Databases without a default user:** Vidi should still be able to show public layers, just without
+  search, snapshots and SQL (vector layers and feature info).
+- **Embedded Vidi:** the token is kept in the storage of the browser, which third party frames can be denied.
+  Has to be tried out in the browsers that matter.
+
+## Decisions
+
+- Is a default user and a public OAuth client a requirement for every database, or must Vidi be able to run
+  with no token at all?
+- Are anonymous snapshots solved in GC2 (ownership for each browser), or does Vidi keep one small endpoint on
+  the server for them?
+- For how long do the proxies stay for the sake of the extensions?
+
+## Mapping of endpoints
+
+| v1/v2 | v4 | Note |
+|---|---|---|
+| `/api/v1/meta/{db}/{schema}` | `/api/v4/meta/database/{db}/{query}` (public), `/api/v4/meta/{query}` (token) | `relations` keyed by name instead of a `data` array, other names of properties; see "Gaps" for what is missing |
+| `/api/v1/setting/{db}` | `/api/v4/map/database/{db}/schema/{schema}` (public, not released), `/api/v4/map/schema/{schema}` (token) | Center, zoom and extent in EPSG:4326, where v1 answers in EPSG:3857 for all schemata at once |
+| `/api/v1/baselayerjs/{db}` | `/api/v4/options` (public, not released) | JSON instead of a script, other names |
+| `/api/v1/legend/json/{db}` | `/api/v4/legends/database/{db}/{layers}` | Public; layers the caller can't read are left out |
+| `/api/v2/configuration/{db}` | `/api/v4/configurations/database/{db}/{key}` (public), `/api/v4/configurations` (super user) | `{key}.json` gives the raw body |
+| `/api/v2/session/start`, `/api/v2/session` | `/api/v4/oauth` (password, code with PKCE, refresh, device, guest) | |
+| `/api/v2/session/token` | none found | |
+| `/api/v2/keyvalue/{db}` | `/api/v4/keyvalue/{key}` | Token; keys have an owner and a public flag |
+| `/api/v2/sql`, `/api/v2/sqlwrapper` | `/api/v4/sql` (token), `/api/v4/sql/database/{db}` (public, default user) | `output_format` geojson, ndjson, json, csv, excel; several statements run in one transaction |
+| `/api/v2/elasticsearch/search` | `/api/v4/schemas/{schema}/tables/{table}/search` | Token |
+| `/api/v2/feature` | `/api/v4/schemas/{schema}/tables/{table}/features` | Token |
+| `/wms/{db}/{schema}` | `/api/v4/ows/schema/{schema}/database/{db}` | Public for layers that are not `Read/write` |
+| `/mapcache/{db}/...` | `/api/v4/mapcache/database/{db}/...` | Public for layers that are not `Read/write` |

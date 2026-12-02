@@ -11,6 +11,16 @@
  * @type {*|exports|module.exports}
  */
 var urlparser = require('./urlparser');
+var gc2Client = require('./gc2Client');
+
+/**
+ * Longitude and latitude to web mercator (EPSG:3857)
+ */
+var toWebMercator = function (lng, lat) {
+    var R = 6378137;
+    var clampedLat = Math.max(-85.06, Math.min(85.06, lat));
+    return [R * lng * Math.PI / 180, R * Math.log(Math.tan(Math.PI / 4 + clampedLat * Math.PI / 360))];
+};
 
 /**
  * @type {string}
@@ -69,23 +79,29 @@ module.exports = {
                 return;
             }
 
-            $.ajax({
-                url: '/api/setting/' + db + '/' + schemataStr,
-                scriptCharset: "utf-8",
-                success: function (response) {
-                    if (typeof response.data.extents === "object") {
-                        var firstSchema = schemataStr.split(",").length > 1 ? schemataStr.split(",")[0] : schemataStr;
-                        if (typeof response.data.extents[firstSchema] === "object") {
-                            extent = response.data.extents[firstSchema];
-                        }
-                        if (typeof response.data.extentrestricts === "object" && typeof response.data.extentrestricts[firstSchema] === "object") {
-                            maxBounds = response.data.extentrestricts[firstSchema];
-                        }
-                    }
-                    ready = true;
-                    backboneEvents.get().trigger("ready:settings");
-                    resolve();
+            // The map view of the first schema, from the v4 API of GC2. It has the extent in EPSG:4326, and
+            // the rest of Vidi wants it in web mercator, as the v1 API gave it.
+            var firstSchema = schemataStr.split(",")[0];
+            gc2Client.getMap(firstSchema).then(function (map) {
+                if (Array.isArray(map.extent) && map.extent.length === 4 && map.extent.every(function (n) {
+                    return typeof n === "number";
+                })) {
+                    extent = toWebMercator(map.extent[0], map.extent[1]).concat(toWebMercator(map.extent[2], map.extent[3]));
                 }
+                // The extent the map is locked to
+                var restrict = map.extent_restrict;
+                if (Array.isArray(restrict) && restrict.length === 4 && restrict.every(function (n) {
+                    return typeof n === "number";
+                })) {
+                    maxBounds = toWebMercator(restrict[0], restrict[1]).concat(toWebMercator(restrict[2], restrict[3]));
+                }
+            }).catch(function (error) {
+                // Without a map view the default extent is used
+                console.warn("Could not get the map view of " + firstSchema, error);
+            }).then(function () {
+                ready = true;
+                backboneEvents.get().trigger("ready:settings");
+                resolve();
             });
         })
     },
