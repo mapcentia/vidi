@@ -36,10 +36,11 @@ through the proxies.
 
 What was found on the way:
 
-- **Anonymous SQL needs a default user.** Without a token a statement runs as the default user of the
-  database, and without one GC2 answers 404 `NO_DEFAULT_USER_FOUND`, so vector layers and feature info don't
-  work for anonymous visitors. The default user needs no privileges for layers that are open for reading
-  (verified in a clean GC2).
+- **Anonymous SQL.** The public SQL route of v4 first ran a statement as the default user of the database and
+  answered 404 `NO_DEFAULT_USER_FOUND` without one, where v2 had no such requirement. It's changed in GC2
+  (geocloud2 branch `feat/sql-public-no-default-user`, not committed): a statement without a token is always
+  anonymous. Layers with the authentication "Write" can be read, "Read/write" and all writing give 403, also
+  when the database has a default user with privileges.
 - **SQL through the SDK.** The stores of Vidi stream NDJSON, abort requests and have timeouts, which
   `Sql.exec()` could not do. The SDK got `signal`, `timeoutMs` and raw answers for it (not committed in
   gc2-js-sdk, version still 0.3.14). Vidi uses `requestRaw()` of the SDK's client, because the statements that
@@ -99,13 +100,12 @@ static PNG (a headless browser that loads Vidi), and the SQL proxy's stored resu
 
 ## Anonymous use in v4
 
-Without a token only reading works: public meta data, SQL as the default user of the database, WMS, MVT and
+Without a token only reading works: public meta data, SQL on layers that are open for reading, WMS, MVT and
 MapCache, legends and published configurations.
 
 Everything else needs a token. An anonymous visitor can get one with `GuestFlow`
 (`POST /api/v4/oauth/guest`), which is issued for the default user of the database. That requires a default
-user and a public OAuth client in each database. Without a default user the public SQL endpoint doesn't work
-either (404 `NO_DEFAULT_USER_FOUND`).
+user and a public OAuth client in each database. The public routes, SQL among them, need neither.
 
 ## Gaps in v4 that have to be closed in GC2 first
 
@@ -267,8 +267,8 @@ What is known about the ways, none of them tried out:
   must be able to renew, and otherwise fall back to guest and tell the user (as the session check does now).
 - **Danish search** calls `dk.gc2.io` anonymously on v2 (search and SQL) and needs a guest token of its own
   there.
-- **Databases without a default user:** Vidi should still be able to show public layers, just without
-  search, snapshots and SQL (vector layers and feature info).
+- **Databases without a default user:** everything that is moved so far works without one. What will need a
+  guest token later (search, snapshots, symbols) won't.
 - **Embedded Vidi:** the token is kept in the storage of the browser, which third party frames can be denied.
   Has to be tried out in the browsers that matter.
 
@@ -292,7 +292,7 @@ What is known about the ways, none of them tried out:
 | `/api/v2/session/start`, `/api/v2/session` | `/api/v4/oauth` (password, code with PKCE, refresh, device, guest) | |
 | `/api/v2/session/token` | none found | |
 | `/api/v2/keyvalue/{db}` | `/api/v4/keyvalue/{key}` | Token; keys have an owner and a public flag |
-| `/api/v2/sql`, `/api/v2/sqlwrapper` | `/api/v4/sql` (token), `/api/v4/sql/database/{db}` (public, default user) | `output_format` geojson, ndjson, json, csv, excel; several statements run in one transaction |
+| `/api/v2/sql`, `/api/v2/sqlwrapper` | `/api/v4/sql` (token), `/api/v4/sql/database/{db}` (public, anonymous) | `output_format` geojson, ndjson, json, csv, excel; several statements run in one transaction |
 | `/api/v2/elasticsearch/search` | `/api/v4/schemas/{schema}/tables/{table}/search` | Token |
 | `/api/v2/feature` | `/api/v4/schemas/{schema}/tables/{table}/features` | Token |
 | `/wms/{db}/{schema}` | `/api/v4/ows/schema/{schema}/database/{db}` | Public for layers that are not `Read/write` |

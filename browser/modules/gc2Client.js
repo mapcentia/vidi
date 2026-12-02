@@ -260,7 +260,7 @@ const _self = {
     /**
      * Sends a SQL statement and returns the answer as fetch gives it, so the caller can read it as JSON, as
      * a file or as a stream. Normally the statement goes to the v4 API of GC2 through the SDK: with the token
-     * of the signed in user, or else to the public route, which runs it as the default user of the database.
+     * of the signed in user, or else to the public route, where it's anonymous and can read the layers that are open for reading.
      *
      * Some statements still go through the proxy of Vidi:
      * - in a print, where the browser on the server has the session of the user and not the token

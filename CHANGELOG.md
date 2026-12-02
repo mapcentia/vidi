@@ -24,8 +24,8 @@ and this project adheres to [CalVer](https://calver.org/).
   - Second step: SQL and legends. Vector layers, WebGL layers, feature info, downloads, the autocomplete
     of filters and "fit bounds to filter" send their statements to `/api/v4/sql` (with the token of a
     signed in user) or `/api/v4/sql/database/{db}` (without one) through the SDK, and legends come from
-    `/api/v4/legends`. Without a token SQL runs as the default user of the database, so **anonymous use
-    needs a default user in GC2**. Still through the proxy `/api/sql`: statements with `custom_data`
+    `/api/v4/legends`. Without a token a statement is anonymous and can read the layers that are open
+    for reading. Still through the proxy `/api/sql`: statements with `custom_data`
     (feature info on raster values), stored results and prints. The service worker
     keeps the answers of statements to the v4 API for offline use the way it does for the proxy.
 - Vector tile (MVT) and WebGL layers are drawn by MapLibre GL JS instead of the Leaflet plugins
