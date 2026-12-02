@@ -248,6 +248,7 @@ module.exports = {
                     db: db,
                     cache: parsedMeta?.cache_utf_grid,
                     loading: currentlyLoadedLayers,
+                    gc2Direct: _self.getCachingDataForLayer(meta.getMetaByKey(layerKey)).gc2Direct,
                     additionalURLParameters: [filters]
                 })[0];
                 layerTree.mouseOver(utfGrid, fieldConf, template)
@@ -289,7 +290,8 @@ module.exports = {
                 let {
                     useCache,
                     mapRequestProxy,
-                    tiled
+                    tiled,
+                    gc2Direct
                 } = _self.getCachingDataForLayer(layerDescription, additionalURLParameters);
                 if (layer === layerKey) {
                     const isBaseLayer = !!layerDescription.baselayer;
@@ -305,6 +307,7 @@ module.exports = {
                         db,
                         isBaseLayer,
                         mapRequestProxy,
+                        gc2Direct,
                         tileCached: useCache,
                         singleTile: !tiled,
                         wrapDateLine: false,
@@ -416,7 +419,8 @@ module.exports = {
                 var layer = layerDescription.f_table_schema + "." + layerDescription.f_table_name;
                 let {
                     useCache,
-                    mapRequestProxy
+                    mapRequestProxy,
+                    gc2Direct
                 } = _self.getCachingDataForLayer(layerDescription, additionalURLParameters);
 
                 if (layer === layerKey) {
@@ -430,6 +434,7 @@ module.exports = {
                         db: db,
                         isBaseLayer: isBaseLayer,
                         mapRequestProxy: mapRequestProxy,
+                        gc2Direct,
                         tileCached: useCache, // Use MapCache or "real" WMS.
                         singleTile: true, // Always use single tiled. With or without MapCache
                         wrapDateLine: false,
@@ -494,8 +499,10 @@ module.exports = {
             useCache = false;
         }
         let tiled = (JSON.parse(layerDescription.meta)?.tiled === true);
-        // Detect if layer is protected and route it through backend if live WMS is used (Mapcache does not need authorization)
+        // A layer that needs a login goes through the proxy of Vidi, which knows who the user is. The
+        // others are fetched straight from the v4 API of GC2.
         let mapRequestProxy = urlparser.hostname + `/api`;
-        return {useCache, mapRequestProxy, tiled};
+        let gc2Direct = layerDescription.authentication !== `Read/write`;
+        return {useCache, mapRequestProxy, tiled, gc2Direct};
     }
 };

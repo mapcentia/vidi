@@ -20,6 +20,7 @@ router.use(require('./gc2/feature'));
 router.use(require('./gc2/bulk'));
 router.use(require('./gc2/config'));
 router.use(require('./gc2/host'));
+router.use(require('./gc2/token'));
 router.use(require('./print'));
 router.use(require('./locale'));
 router.use(require('./config'));

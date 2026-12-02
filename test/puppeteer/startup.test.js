@@ -76,7 +76,8 @@ const openApp = async (url, options = {}) => {
         const requestUrl = new URL(request.url());
         const path = decodeURIComponent(requestUrl.pathname);
         const layers = requestUrl.searchParams.get(`layers`) || requestUrl.searchParams.get(`LAYERS`) || ``;
-        if (path.indexOf(`/api/wms/`) !== -1 && layers.split(`,`).indexOf(LAYER) !== -1) {
+        // Map images come straight from the v4 API of GC2, or through the proxy of Vidi for layers that need a login
+        if (/\/api\/(wms|v4\/ows)\//.test(path) && layers.split(`,`).indexOf(LAYER) !== -1) {
             page.layerRequests.push({metaIsReleased: page.metaIsReleased});
         }
         // SQL goes to the v4 API of GC2, and for virtual layers through the proxy of Vidi

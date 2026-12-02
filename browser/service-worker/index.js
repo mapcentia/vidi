@@ -112,6 +112,10 @@ let urlsIgnoredForCaching = [{
     regExp: true,
     requested: '/api/v4/sql.*[?&]nocache='
 }, {
+    // Map images and tiles from the v4 API of GC2, like the ones through the proxy of Vidi (/wms/ below)
+    regExp: true,
+    requested: '/api/v4/(ows|mapcache)/'
+}, {
     // A cached answer could sign the user out, or hide that the session is dead
     regExp: true,
     requested: '/api/session/check'

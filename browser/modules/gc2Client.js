@@ -24,8 +24,10 @@ const urlparser = require('./urlparser');
 // Where the SDK keeps the tokens and the options of the sign in
 const TOKENS_KEY = `gc2_tokens`;
 const OPTIONS_KEY = `gc2_options`;
-// Seconds before a token expires that it's treated as expired, so it doesn't run out on its way to GC2
-const EXPIRY_SKEW = 30;
+// Seconds before a token expires that it's treated as expired. It's renewed by the check of the session,
+// which runs at intervals, so the time must be longer than the interval: the proxy of map images has the
+// token in a cookie and can't renew it.
+const EXPIRY_SKEW = 120;
 
 let anonymousClient = null;
 let authenticatedClient = null;
@@ -48,19 +50,39 @@ const getTokens = () => readJson(TOKENS_KEY);
 /**
  * Tells if a JWT is expired. A token that can't be read counts as expired.
  */
-const isExpired = (token) => {
+const isExpired = (token, skew = EXPIRY_SKEW) => {
     try {
         const payload = JSON.parse(atob(token.split(`.`)[1].replace(/-/g, `+`).replace(/_/g, `/`)));
-        return typeof payload.exp !== `number` || payload.exp - EXPIRY_SKEW < Date.now() / 1000;
+        return typeof payload.exp !== `number` || payload.exp - skew < Date.now() / 1000;
     } catch (e) {
         return true;
     }
 };
 
+/**
+ * Hands the access token to the Vidi server, which keeps it in a cookie for its proxy of map images (see
+ * controllers/gc2/token.js), or removes the cookie when there is no token
+ *
+ * @returns {Promise}
+ */
+const syncTokenCookie = (token) => {
+    return fetch(`/api/gc2/token`, token ? {
+        method: `POST`,
+        headers: {'Content-Type': `application/json; charset=utf-8`},
+        body: JSON.stringify({token})
+    } : {method: `DELETE`}).catch(error => {
+        console.warn(`Could not hand the token to Vidi`, error);
+    });
+};
+
 const clearTokens = () => {
+    const hadTokens = !!localStorage.getItem(TOKENS_KEY);
     try {
         localStorage.removeItem(TOKENS_KEY);
     } catch (e) {
+    }
+    if (hadTokens) {
+        syncTokenCookie(null);
     }
 };
 
@@ -95,7 +117,8 @@ const refresh = (refreshToken) => {
                 tokens.idToken = data.id_token;
             }
             localStorage.setItem(TOKENS_KEY, JSON.stringify(tokens));
-            return data.access_token;
+            // The proxy of map images must have the new token before it's used
+            return syncTokenCookie(data.access_token).then(() => data.access_token);
         }).finally(() => {
             refreshPromise = null;
         });
@@ -171,6 +194,25 @@ const _self = {
             signalExpired();
             return undefined;
         });
+    },
+
+    /**
+     * The headers for a request to the v4 API of GC2 that is made by something else than this module, like
+     * the tiles MapLibre fetches: the token of the signed in user, if there is one that has not expired.
+     * It can't wait for a token to be renewed, which the check of the session does in good time. Requests
+     * for anything else than the v4 API of GC2 get no headers, so the token is not sent to other services.
+     *
+     * @param {String} url
+     *
+     * @returns {Object}
+     */
+    getHeadersFor: (url) => {
+        const host = getHost();
+        if (!host || typeof url !== `string` || url.indexOf(`${host}/api/v4/`) !== 0) {
+            return {};
+        }
+        const token = getTokens().accessToken;
+        return token && !isExpired(token, 0) ? {Authorization: `Bearer ${token}`} : {};
     },
 
     clearTokens,

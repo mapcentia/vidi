@@ -759,26 +759,53 @@ geocloud = (function () {
         return createTileLayer(defaults.layer, defaults);
     };
 
+    /**
+     * The addresses the map images of a layer are fetched from: WMS, cached WMS and cached tiles.
+     *
+     * A layer that is open for reading is fetched straight from the v4 API of GC2 ("gc2Direct"). A layer
+     * that needs a login goes through the proxy of Vidi when it's drawn by Leaflet, because an image can't
+     * be asked for with a token in a header. MapLibre can set the header on its requests, so the layers it
+     * draws are always fetched from GC2 (see MIGRATION_V4.md).
+     *
+     * @param {Object}  defaults        Settings of the layer
+     * @param {String}  schema
+     * @param {Boolean} drawnByMaplibre
+     *
+     * @returns {Object} {wms, mapcacheWms, gmaps}
+     */
+    const getMapEndpoints = function (defaults, schema, drawnByMaplibre = false) {
+        if (defaults.gc2Direct === true || drawnByMaplibre) {
+            const gc2 = getGc2Client().getHost();
+            return {
+                wms: gc2 + "/api/v4/ows/schema/" + schema + "/database/" + defaults.db,
+                mapcacheWms: gc2 + "/api/v4/mapcache/database/" + defaults.db + "/wms",
+                gmaps: gc2 + "/api/v4/mapcache/database/" + defaults.db + "/gmaps/"
+            };
+        }
+        const base = ('mapRequestProxy' in defaults && defaults.mapRequestProxy !== false) ? defaults.mapRequestProxy : defaults.host;
+        return {
+            wms: base + "/wms/" + defaults.db + "/" + schema,
+            mapcacheWms: base + "/mapcache/" + defaults.db + "/wms",
+            gmaps: base + "/mapcache/" + defaults.db + "/gmaps/"
+        };
+    };
+
     //ol2, ol3 and leaflet
     createTileLayer = function (layer, defaults) {
         var parts, l, url, urlArray, uri;
         parts = layer.split(".");
 
         if (!defaults.uri) {
-            if (!defaults.tileCached) {
-                uri = "/wms/" + defaults.db + "/" + parts[0] + "?" + (defaults.additionalURLParameters.length > 0 ? defaults.additionalURLParameters.join('&') : '');
-            } else {
-                uri = "/mapcache/" + defaults.db + "/wms?" + (defaults.additionalURLParameters.length > 0 ? defaults.additionalURLParameters.join('&') : '');
-            }
+            const endpoints = getMapEndpoints(defaults, parts[0], defaults.maplibre === true);
+            url = (defaults.tileCached ? endpoints.mapcacheWms : endpoints.wms) + "?" + (defaults.additionalURLParameters.length > 0 ? defaults.additionalURLParameters.join('&') : '');
         } else {
             uri = defaults.uri;
+            url = defaults.host + uri;
+            if ('mapRequestProxy' in defaults && defaults.mapRequestProxy !== false) {
+                url = defaults.mapRequestProxy + uri;
+            }
         }
-        url = defaults.host + uri;
         urlArray = [url];
-
-        if ('mapRequestProxy' in defaults && defaults.mapRequestProxy !== false) {
-            url = defaults.mapRequestProxy + uri;
-        }
 
         switch (MAPLIB) {
             case "ol2":
@@ -834,6 +861,11 @@ geocloud = (function () {
                     options.crossOrigin = defaults.crossOrigin ?? 'anonymous';
                     l = new L.nonTiledLayer.wms(url, options);
                 } else {
+                    // Tiles from GC2 itself are from another origin, and must be loaded with CORS for the
+                    // same reasons as above
+                    if (defaults.gc2Direct === true) {
+                        options.crossOrigin = defaults.crossOrigin ?? 'anonymous';
+                    }
                     l = new L.TileLayer.WMS(url, options);
                 }
 
@@ -864,7 +896,7 @@ geocloud = (function () {
         // if (defaults.cache) {
         //     uri = "/api/mapcache/" + defaults.db + "/gmaps/" + layer + ".json@g20/{z}/{x}/{y}.json";
         // } else {
-        uri = "/api/wms/" + defaults.db + "/" + layer.split(".")[0] + "";
+        uri = defaults.gc2Direct === true ? getMapEndpoints(defaults, layer.split(".")[0]).wms : "/api/wms/" + defaults.db + "/" + layer.split(".")[0] + "";
         // }
         const utfGrid = new L.NonTiledUTFGrid.WMS(uri, {
             layers: layer,
@@ -963,27 +995,18 @@ geocloud = (function () {
         var l, url, uri;
 
         let parts = layer.split(".");
+        // Vector tiles are drawn by MapLibre
+        const endpoints = getMapEndpoints(defaults, parts[0], true);
         if (defaults.tileCached) {
-            uri = "/mapcache/" + defaults.db + "/gmaps/" + layer + ".mvt/{z}/{x}/{y}.mvt";
-            if ('mapRequestProxy' in defaults && defaults.mapRequestProxy !== false) {
-                url = defaults.mapRequestProxy + uri;
-            } else {
-                url = defaults.host + uri;
-            }
+            url = endpoints.gmaps + layer + ".mvt/{z}/{x}/{y}.mvt";
+        } else if (!defaults.uri) {
+            url = endpoints.wms + "?mode=tile&tilemode=gmap&tile={x}+{y}+{z}&layers=" + layer
+                + "&format=mvt&map.imagetype=mvt&" + (defaults.additionalURLParameters.length > 0 ? defaults.additionalURLParameters.join('&') : '');
         } else {
-            if (!defaults.uri) {
-                uri = "/wms/" + defaults.db + "/" + parts[0] + "?mode=tile&tilemode=gmap&tile={x}+{y}+{z}&layers=" + layer
-                    + "&format=mvt&map.imagetype=mvt&" + (defaults.additionalURLParameters.length > 0 ? defaults.additionalURLParameters.join('&') : '');
-            } else {
-                uri = defaults.uri;
-            }
-
+            uri = defaults.uri;
             url = defaults.host + uri;
             if ('mapRequestProxy' in defaults && defaults.mapRequestProxy !== false) {
-                // The {x|y|z} templates in the URL would disappear after encodeURIComponent(), so they are stored temporary
                 url = defaults.mapRequestProxy + uri;
-                url = url.replace('{x}', 'REPLACE_THE_X').replace('{y}', 'REPLACE_THE_Y').replace('{z}', 'REPLACE_THE_Z');
-                url = url.replace('REPLACE_THE_X', '{x}').replace('REPLACE_THE_Y', '{y}').replace('REPLACE_THE_Z', '{z}');
             }
         }
 
@@ -998,10 +1021,9 @@ geocloud = (function () {
             if (defaults.uri) {
                 return mercatorUrl;
             }
-            const wmsUri = "/wms/" + defaults.db + "/" + parts[0] + "?service=WMS&request=GetMap&version=1.1.1&styles=&layers=" + layer
+            return endpoints.wms + "?service=WMS&request=GetMap&version=1.1.1&styles=&layers=" + layer
                 + "&format=mvt&map.imagetype=mvt&srs=" + projection.name + "&width=256&height=256&bbox={bbox}&"
                 + (defaults.additionalURLParameters.length > 0 ? defaults.additionalURLParameters.join('&') : '');
-            return ('mapRequestProxy' in defaults && defaults.mapRequestProxy !== false ? defaults.mapRequestProxy : defaults.host) + wmsUri;
         };
 
         // MapServer names the layer in the tiles after the layer: schema.table

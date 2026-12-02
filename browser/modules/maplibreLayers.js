@@ -25,6 +25,13 @@
 
 import {getMaplibreProjection} from './crs';
 
+/**
+ * The headers a request for the v4 API of GC2 must have: the token of the signed in user, if there is one.
+ * Other requests get none. The module for GC2 can't be loaded before geocloud.js is, which loads this file,
+ * so it's fetched here.
+ */
+const getGc2Headers = (url) => require('./gc2Client').getHeadersFor(url);
+
 const PANE = 'maplibre-shared';
 // Above the tile pane (200), which holds the raster base layers, and below the pane with the
 // overlays of the base layers (210)
@@ -272,9 +279,13 @@ class MaplibreHost {
      * lower. MapLibre can't do that with a URL template.
      */
     _transformRequest(url) {
-        if (!this.projection || url.indexOf(GRID_TILE_MARKER) === -1) return {url};
+        // Requests for GC2 get the token of the signed in user, so layers that need a login can be fetched
+        // straight from GC2
+        const headers = getGc2Headers(url);
+        if (!this.projection || url.indexOf(GRID_TILE_MARKER) === -1) return {url, headers};
         const grid = this.projection.grid;
         return {
+            headers,
             url: url.replace(/\/(\d+)\/(\d+)\/(\d+)(\.[a-z]+)\?/, (match, z, x, y, extension) => {
                 const zoom = parseInt(z) - grid.zoomOffset;
                 if (zoom < 0 || zoom >= grid.resolutions.length) return match;
@@ -306,7 +317,7 @@ class MaplibreHost {
         gl.on('idle', () => this._onIdle());
         gl.on('error', (e) => this._onError(e));
         gl.on('styleimagemissing', (e) => this._loadImage(e.id));
-        if (this.projection) gl.setTransformRequest((url) => this._transformRequest(url));
+        gl.setTransformRequest((url) => this._transformRequest(url));
         const start = () => {
             // Data handed over before the workers can project it would be drawn in the wrong place
             if (this.projectionReady) {
@@ -1194,7 +1205,7 @@ const MaplibreRasterLayer = MaplibreOverlay.extend({
         const url = this._getWmsUrl({srs: this._host.getSrs(), width: view.width, height: view.height}) + '&bbox=' + view.bbox;
         this._controller = new AbortController();
         this.fire('loading');
-        fetch(url, {signal: this._controller.signal}).then(response => {
+        fetch(url, {signal: this._controller.signal, headers: getGc2Headers(url)}).then(response => {
             if (!response.ok) throw new Error(response.status + ' ' + response.statusText);
             return response.blob();
         }).then(blob => {

@@ -28,6 +28,13 @@ and this project adheres to [CalVer](https://calver.org/).
     for reading. Still through the proxy `/api/sql`: statements with `custom_data`
     (feature info on raster values), stored results and prints. The service worker
     keeps the answers of statements to the v4 API for offline use the way it does for the proxy.
+  - Third step: map images. Layers that are open for reading are fetched straight from `/api/v4/ows`
+    and `/api/v4/mapcache` of GC2 (WMS, cached WMS, vector tiles and the grid for mouse over). Layers
+    drawn by MapLibre (vector tiles, and raster layers with `rasterLayersInMaplibre`) are always fetched
+    from GC2, with the token of a signed in user in a header. Layers that need a login and are drawn by
+    Leaflet still go through the proxies `/api/wms` and `/api/mapcache`, which now call the v4 API with
+    the token: the browser hands it to Vidi (`/api/gc2/token`), which keeps it in a cookie only the
+    server can read. Prints and auto login use the session, as before.
 - Vector tile (MVT) and WebGL layers are drawn by MapLibre GL JS instead of the Leaflet plugins
   `Leaflet.VectorGrid` and `Leaflet.glify`, which are removed from the build. All MapLibre layers,
   including base layers of type `MVT`, are drawn in one shared MapLibre map with a single WebGL

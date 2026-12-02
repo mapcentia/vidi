@@ -30,11 +30,21 @@ this repo, so the dependency has to be changed to the released version before th
 | Where GC2 is | `/api/gc2/host` on the Vidi server, from `gc2.publicHost` or `gc2.host` | |
 | SQL | `POST /api/v4/sql` with a token and `POST /api/v4/sql/database/{db}` without one, through `requestRaw()` of the SDK (`gc2Client.fetchSql()`), for vector layers, WebGL layers (NDJSON), feature info, downloads, the autocomplete of filters and "fit bounds to filter" | Statements with `custom_data` (feature info on raster values) or `store`, prints, `conflictSearch` on the server, and the Danish search, which calls another GC2 |
 | Legends | `GET /api/v4/legends/database/{db}/{layers}` with the SDK (`gc2Client.getLegend()`) | Prints |
+| Map images | `/api/v4/ows/schema/{schema}/database/{db}` and `/api/v4/mapcache/database/{db}/...` straight from the browser for layers that are open for reading, and for all layers drawn by MapLibre (vector tiles, and raster layers with `rasterLayersInMaplibre`), which get the token in a header (`gc2Client.getHeadersFor()`, `transformRequest` in `maplibreLayers.js`) | Layers that need a login and are drawn by Leaflet go through `/api/wms` and `/api/mapcache`. The proxy calls the v4 API with the token from a cookie (`controllers/gc2/token.js`), or the older API with the session in a print and with auto login. Base layers from another GC2 (TMS) are unchanged |
 
-Everything else (map images, key-value and snapshots, features, search, configurations) is unchanged and goes
-through the proxies.
+Everything else (key-value and snapshots, features, search, configurations) is unchanged and goes through the
+proxies.
 
 What was found on the way:
+
+- **Map images are the same in v4.** WMS with and without filters, the grid for mouse over, vector tiles and
+  cached WMS and tiles are byte for byte the same from `/api/v4/ows` and `/api/v4/mapcache` as from `/wms` and
+  `/mapcache`, and they have `Access-Control-Allow-Origin: *`. That is needed: Vidi reads the pixels of an
+  image to tell if a layer has data in the view, and takes screenshots, which takes images loaded with CORS.
+- **The token for the proxy.** The cookie is set when the user signs in and each time the token is renewed,
+  and removed when the user signs out. The token is renewed two minutes before it expires, by the check of
+  the session, so the one in the cookie doesn't run out.
+- **Requests from MapLibre with a token cost a preflight each**, as each tile has its own URL.
 
 - **Anonymous SQL.** The public SQL route of v4 first ran a statement as the default user of the database and
   answered 404 `NO_DEFAULT_USER_FOUND` without one, where v2 had no such requirement. It's changed in GC2
@@ -188,7 +198,8 @@ JSON they have to be fetched before the map is set up, without delaying the star
 
 ### Protected layers as images
 
-Chosen way (2026-12-02):
+Chosen way (2026-12-02). Points 1 and 2 are done, and so is point 3 for the layers that are already drawn by
+MapLibre (with `rasterLayersInMaplibre`); the proxy stays for the layers Leaflet draws:
 
 1. **Keep the Node proxy for protected Leaflet layers** (`/api/wms`, `/api/mapcache`) for now. The requests
    for images go to Vidi's own domain, so there is no CORS, no extra requests and no dependence on a service

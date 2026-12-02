@@ -204,7 +204,7 @@ describe(`Restore state on start up`, () => {
             const url = new URL(request.url());
             const layers = url.searchParams.get(`layers`) || url.searchParams.get(`LAYERS`) || ``;
             const filters = url.searchParams.get(`filters`);
-            if (url.pathname.indexOf(`/api/wms/`) !== -1 && layers.indexOf(LAYER) !== -1 && filters) {
+            if (/\/api\/(wms|v4\/ows)\//.test(url.pathname) && layers.indexOf(LAYER) !== -1 && filters) {
                 filtersInRequests.push(Buffer.from(filters, `base64`).toString());
             }
         });

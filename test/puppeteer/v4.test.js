@@ -1,6 +1,6 @@
 /**
  * Tests of the parts of Vidi that are moved to the v4 API of GC2 (see MIGRATION_V4.md): the options of
- * GC2, meta data, the map view of a schema, SQL and legends. The browser must fetch them from GC2 itself, and no longer
+ * GC2, meta data, the map view of a schema, SQL, legends and map images. The browser must fetch them from GC2 itself, and no longer
  * through the proxies of Vidi.
  *
  * Runs against a local Vidi (see test/helpers.js). Signing in is not covered here: it takes the sign in
@@ -112,6 +112,30 @@ describe(`The v4 API of GC2`, () => {
         const drawn = await page.evaluate(() => document.querySelectorAll(`.leaflet-pane path.leaflet-interactive, .leaflet-marker-pane > *`).length);
         expect(drawn).to.be.above(0);
         expect(await page.evaluate(() => document.querySelectorAll(`#legend .legend-img`).length)).to.be.above(0);
+        expect(page.errors).to.deep.equal([]);
+    });
+
+    it(`fetches the map images of an open layer from GC2 and not through the proxy`, async () => {
+        const page = await openApp(`${APP_URL}#osm/11/9.9/57.05/${LAYER}`);
+        await helpers.sleep(3000);
+        const images = page.requests.filter(r => r.method === `GET` && /\/(api\/v4\/ows|api\/v4\/mapcache|api\/wms|api\/mapcache)\//.test(r.path));
+        expect(images.length, `no request for a map image`).to.be.above(0);
+        images.forEach(image => {
+            expect(image.toVidi, `${image.path} went through the proxy`).to.be.false;
+            expect(image.status).to.equal(200);
+        });
+        // The image is read to tell if the layer has data in the view, which takes an image loaded with CORS
+        const hasData = await page.evaluate(async (layer) => {
+            await document.querySelector(`[href="#layer-content"]`).click();
+            for (const toggle of document.querySelectorAll(`.js-toggle-layer-panel`)) {
+                if (document.querySelector(`[data-gc2-layer-key^="${layer}."]`)) break;
+                toggle.click();
+                await new Promise(resolve => setTimeout(resolve, 400));
+            }
+            const eye = document.querySelector(`[data-gc2-layer-key^="${layer}."] .js-tiles-contain-data`);
+            return !!eye && getComputedStyle(eye).display !== `none`;
+        }, LAYER);
+        expect(hasData, `the layer is not marked as having data in the view`).to.be.true;
         expect(page.errors).to.deep.equal([]);
     });
 

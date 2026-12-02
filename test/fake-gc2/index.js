@@ -7,7 +7,8 @@
  *   node test/fake-gc2/index.js 3098
  *   GC2_HOST_OVERRIDE=http://127.0.0.1:3098 PORT=3099 node index.js
  *
- * What it covers: the options, meta data, map views, SQL and legends of the v4 API, and of the older API: meta data,
+ * What it covers: the options, meta data, map views, SQL, legends and map images of the v4 API, and of the older
+ * API: meta data,
  * settings, base layers, legend, configurations, sessions, the key-value store
  * (also used for state snapshots), SQL, search and the map images of layers. Calls it doesn't know are
  * answered with 404 and written to the console, so a missing one is easy to spot.
@@ -207,7 +208,9 @@ const create = () => {
         }
 
         // Map images of layers: WMS and tiles. The image has something in it, so the layer counts as visible.
-        if (parts[0] === `wms` || parts[0] === `ows` || parts[0] === `mapcache`) {
+        // The same routes are in the v4 API as /api/v4/ows and /api/v4/mapcache
+        const isV4Image = parts[0] === `api` && parts[1] === `v4` && (parts[2] === `ows` || parts[2] === `mapcache`);
+        if (parts[0] === `wms` || parts[0] === `ows` || parts[0] === `mapcache` || isV4Image) {
             const get = (name) => url.searchParams.get(name) || url.searchParams.get(name.toUpperCase());
             if ((get(`format`) || ``).indexOf(`json`) !== -1) {
                 return send(200, {});

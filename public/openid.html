@@ -75,11 +75,18 @@
             localStorage.setItem('gc2_selected_superuser', superuserLogin ? '1' : '0');
         }
 
+        // The Vidi server keeps the token in a cookie for its proxy of map images, which fetches the images of
+        // layers that need a login (controllers/gc2/token.js)
+        const tokenCookie = fetch('/api/gc2/token', {
+            method: 'POST',
+            headers: {"Content-Type": "application/json;charset=UTF-8",},
+            body: JSON.stringify({token}),
+        }).catch(e => console.warn('Could not hand the token to Vidi', e));
         fetch('/api/session/start', {
             method: 'POST',
             headers: {"Content-Type": "application/json;charset=UTF-8",},
             body: JSON.stringify({nonce, token, database: selectedDb, superuser: superuserLogin}),
-        }).then(res => res.json()).then(data => {
+        }).then(res => res.json()).then(data => tokenCookie.then(() => data)).then(data => {
             // The tokens are kept. The application reads them from the storage of the browser and uses them
             // for the v4 API of GC2 (browser/modules/gc2Client.js).
             document.querySelector('#container').innerHTML = 'Signed in'
