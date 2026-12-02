@@ -7,6 +7,7 @@
 import React from 'react';
 import PropTypes from 'prop-types';
 import { Combobox } from 'react-widgets'
+import gc2Client from '../../gc2Client';
 
 
 /**
@@ -30,26 +31,13 @@ class AutocompleteControl extends React.Component {
             this.setState({"currentField": field});
             let sql = btoa(`SELECT distinct(${this.props.field})
                             FROM ${this.props.layerKey}`);
-            $.ajax({
-                url: '/api/sql/' + this.props.db,
-                contentType: 'application/json; charset=utf-8',
-                dataType: 'json',
-                type: 'POST',
-                data: JSON.stringify({
-                    base64: true,
-                    lifetime: 0,
-                    client_encoding: 'UTF8',
-                    q: sql
-                }),
-                success: function (response) {
-                    let items = [];
-                    response.features.forEach((e) => {
-                        items.push(e.properties[field])
-                    })
-                    _self.setState({"options": items});
-                },
-                error: function (response) {
-                }
+            gc2Client.fetchSql({base64: true, q: sql}).then(response => response.json()).then(response => {
+                let items = [];
+                (response.features || []).forEach((e) => {
+                    items.push(e.properties[field])
+                })
+                _self.setState({"options": items});
+            }).catch(() => {
             });
         }
     }

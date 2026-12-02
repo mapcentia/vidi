@@ -18,7 +18,7 @@
  * routes of the API are used, so anonymous use needs no token at all.
  */
 
-const {createCentiaClient, createCentiaAdminClient, ServerOptions, CodeFlow} = require('@mapcentia/gc2-sdk');
+const {createCentiaClient, createCentiaAdminClient, ServerOptions, Legends, CodeFlow} = require('@mapcentia/gc2-sdk');
 const urlparser = require('./urlparser');
 
 // Where the SDK keeps the tokens and the options of the sign in
@@ -254,6 +254,99 @@ const _self = {
                 }
                 throw error;
             });
+        });
+    },
+
+    /**
+     * Sends a SQL statement and returns the answer as fetch gives it, so the caller can read it as JSON, as
+     * a file or as a stream. Normally the statement goes to the v4 API of GC2 through the SDK: with the token
+     * of the signed in user, or else to the public route, which runs it as the default user of the database.
+     *
+     * Some statements still go through the proxy of Vidi:
+     * - in a print, where the browser on the server has the session of the user and not the token
+     * - with "custom_data" (feature info on raster values) and "store" (results kept on the server),
+     *   which the v4 API has no counterpart to
+     *
+     * @param {Object} params  As the proxy takes them: q, base64, srs, format, geoformat, lifetime,
+     *                         client_encoding, key, custom_data, store
+     * @param {Object} options noCache: true if the service worker must not keep the answer for offline
+     *                         use, signal: to abort the request, timeoutMs: time to wait for the answer
+     *
+     * @returns {Promise<Response>} Rejects with an error that has the message of GC2 and the HTTP status
+     */
+    fetchSql: (params, options = {}) => {
+        const hasValue = (value) => value !== null && typeof value !== `undefined` && value !== `` && value !== `null`;
+        const noCache = options.noCache === true;
+        if (typeof urlparser.urlVars.session === `string` || hasValue(params.custom_data) || hasValue(params.store)) {
+            return fetch(`/api/sql/${noCache ? `nocache/` : ``}${urlparser.db}`, {
+                method: `POST`,
+                headers: {'Content-Type': `application/json; charset=utf-8`},
+                body: JSON.stringify(params),
+                signal: options.signal
+            }).then(response => {
+                if (response.ok) {
+                    return response;
+                }
+                return response.text().then(text => {
+                    let message;
+                    try {
+                        message = JSON.parse(text).message;
+                    } catch (e) {
+                    }
+                    const error = new Error(message || `${response.status} ${response.statusText}`);
+                    error.status = response.status;
+                    throw error;
+                });
+            });
+        }
+        const body = {q: params.q, base64: params.base64 === true || params.base64 === `true`, output_format: params.format || `geojson`};
+        const srs = parseInt(params.srs);
+        if (!isNaN(srs)) {
+            body.srs = srs;
+        }
+        // How the geometry is written in files like CSV: "wkt" or "geojson". Without it the geometry is left out.
+        if (hasValue(params.geoformat)) {
+            body.geo_format = params.geoformat;
+        }
+        return _self.getAccessToken().then(token => {
+            const request = {
+                path: token ? `api/v4/sql` : `api/v4/sql/database/${encodeURIComponent(urlparser.db)}`,
+                method: `POST`,
+                body,
+                anonymous: !token,
+                signal: options.signal,
+                timeoutMs: options.timeoutMs
+            };
+            // The service worker tells by the URL that the answer is not for offline use
+            if (noCache) {
+                request.query = {nocache: `1`};
+            }
+            return getClient(!!token).http.requestRaw(request);
+        });
+    },
+
+    /**
+     * The answer of a SQL statement as the v2 API gave it: the v4 API has no "success" on a good answer
+     */
+    adaptSqlResponse: (response) => {
+        if (response && typeof response === `object` && typeof response.success === `undefined` &&
+            (response.type === `FeatureCollection` || Array.isArray(response.data))) {
+            response.success = true;
+        }
+        return response;
+    },
+
+    /**
+     * Fetches the legends of layers. Layers the user may not read are left out.
+     *
+     * @param {Array} layers Layers as "schema.table"
+     *
+     * @returns {Promise<Array>} [{id, title, classes: [{name, expression, img}]}]
+     */
+    getLegend: (layers) => {
+        return _self.getAccessToken().then(token => {
+            const client = token ? createCentiaClient({baseUrl: getHost(), auth: {getAccessToken: () => _self.getAccessToken()}}) : createCentiaClient({baseUrl: getHost()});
+            return new Legends(client).getLegend(urlparser.db, layers);
         });
     },
 

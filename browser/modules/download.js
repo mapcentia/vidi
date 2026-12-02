@@ -12,14 +12,11 @@ import utils from './utils';
  *
  */
 
-const onError = function (request) {
+import gc2Client from './gc2Client';
+
+const onError = function (message) {
     utils.hideInfoToast()
-    request.response.text().then(
-        e => {
-            utils.hideInfoToast()
-            utils.showDangerToast(JSON.parse(e).message, {delay: 5000, autohide: true})
-        }
-    );
+    utils.showDangerToast(message, {delay: 5000, autohide: true})
 }
 
 module.exports = {
@@ -30,59 +27,59 @@ module.exports = {
                                     <div class="spinner-border spinner-border-sm ms-2" role="status"></div>
                                   </div>`,
             {delay: 1500, autohide: false});
-        let request = new XMLHttpRequest();
-        request.open('POST', '/api/sql/nocache/' + db, true);
-        request.setRequestHeader('Accept', 'application/json');
-        request.setRequestHeader('Content-Type', 'application/json; charset=utf-8');
-        request.responseType = 'blob';
-        request.onerror = function () {
-            onError(request);
-        }
-        request.onload = function () {
-            if (request.status === 200) {
-                utils.showInfoToast(`<div class="d-flex">
-                                            <div>${__('File was downloaded')}</div>
-                                            <div class="bi bi-check ms-2" role="status"></div>
-                                            </div>`
-                    , {delay: 2000, autohide: true})
-                let filename, type;
-                switch (format) {
-                    case "csv":
-                        filename = `${fileName}.csv`;
-                        type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-                        break;
-                    case "excel":
-                        filename = `${fileName}.xlsx`;
-                        type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-                        break;
-                    case "geojson":
-                        filename = `${fileName}.geojson`;
-                        type = 'application/json';
-                        break;
-                    default:
-                        filename = `${fileName}.zip`;
-                        type = 'application/zip';
-                        break;
-                }
-                let blob = new Blob([request.response], {type: type});
-                let link = document.createElement('a');
-                link.href = window.URL.createObjectURL(blob);
-                link.download = filename;
-                document.body.appendChild(link);
-                link.click();
-                document.body.removeChild(link);
-            } else {
-                onError(request);
-            }
-        };
-
-        let data = {
+        // The statement is sent to the v4 API of GC2 (see gc2Client.js), and the answer is the file
+        gc2Client.fetchSql({
             geoformat: 'wkt',
             format: format,
             client_encoding: 'UTF8',
             srs: 4326,
             q: sql
-        };
-        request.send(JSON.stringify(data));
+        }, {noCache: true}).then(response => {
+            if (!response.ok) {
+                return response.text().then(text => {
+                    let message;
+                    try {
+                        message = JSON.parse(text).message;
+                    } catch (e) {
+                    }
+                    throw new Error(message || (response.status + ' ' + response.statusText));
+                });
+            }
+            return response.blob();
+        }).then(data => {
+            utils.showInfoToast(`<div class="d-flex">
+                                        <div>${__('File was downloaded')}</div>
+                                        <div class="bi bi-check ms-2" role="status"></div>
+                                        </div>`
+                , {delay: 2000, autohide: true})
+            let filename, type;
+            switch (format) {
+                case "csv":
+                    filename = `${fileName}.csv`;
+                    type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+                    break;
+                case "excel":
+                    filename = `${fileName}.xlsx`;
+                    type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+                    break;
+                case "geojson":
+                    filename = `${fileName}.geojson`;
+                    type = 'application/json';
+                    break;
+                default:
+                    filename = `${fileName}.zip`;
+                    type = 'application/zip';
+                    break;
+            }
+            let blob = new Blob([data], {type: type});
+            let link = document.createElement('a');
+            link.href = window.URL.createObjectURL(blob);
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }).catch(error => {
+            onError(error.message);
+        });
     }
 };

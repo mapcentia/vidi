@@ -4458,18 +4458,10 @@ module.exports = {
             q: base64url.encode(sql),
             base64: true
         }
-        $.ajax({
-            url: '/api/sql/' + urlparser.db,
-            contentType: 'application/json; charset=utf-8',
-            dataType: 'json',
-            type: 'POST',
-            data: JSON.stringify(q),
-            success: function (response) {
-                let e = response.features[0].properties;
-                cloud.get().map.fitBounds([[e.tymin, e.txmin], [e.tymax, e.txmax]], {maxZoom: 18})
-            },
-            error: function (response) {
-            }
+        gc2Client.fetchSql(q).then(response => response.json()).then(response => {
+            let e = response.features[0].properties;
+            cloud.get().map.fitBounds([[e.tymin, e.txmin], [e.tymax, e.txmax]], {maxZoom: 18})
+        }).catch(() => {
         });
         moduleState.fitBoundsActiveOnLayers[layerKey] = true;
     },

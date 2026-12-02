@@ -12,6 +12,49 @@ let cloud;
 let meta;
 let _layers;
 let urlparser = require('./urlparser');
+const gc2Client = require('./gc2Client');
+
+/**
+ * Fetches the legends of layers from the v4 API of GC2, in the shape the v1 API gave them in. A layer is
+ * given as "schema.table", with a prefix when it's not shown as raster tiles ("v:schema.table"), and the
+ * answer has the layers under the names they were asked for by.
+ *
+ * In a print the legend still comes through the proxy of Vidi: the browser on the server has the session
+ * of the user and not the token.
+ *
+ * @param {Array} ids
+ *
+ * @returns {Promise<Array>} [{id, classes: [{name, expression, img}]}]
+ */
+const fetchLegend = (ids) => {
+    ids = ids.filter(id => typeof id === "string" && id !== "");
+    if (typeof urlparser.urlVars.session === "string") {
+        return fetch('/api/legend/' + db + '?l=' + encodeURIComponent(ids.join(";")) + '&db=' + db).then(response => {
+            if (!response.ok) {
+                throw new Error(response.status + " " + response.statusText);
+            }
+            return response.json();
+        });
+    }
+    const stripPrefix = (id) => id.indexOf(":") !== -1 ? id.split(":").slice(1).join(":") : id;
+    const keys = arrayUnique(ids.map(stripPrefix));
+    if (keys.length === 0) {
+        return Promise.resolve([]);
+    }
+    return gc2Client.getLegend(keys).then(legends => {
+        let result = [];
+        legends.forEach(legend => {
+            const classes = (legend.classes || []).map(c => ({
+                // A class without a name is the single picture of a legend from an external source
+                name: c.name === null ? "_gc2_wms_legend" : c.name,
+                expression: c.expression,
+                img: c.img
+            }));
+            ids.filter(id => stripPrefix(id) === legend.id).forEach(id => result.push({id, classes}));
+        });
+        return result;
+    });
+};
 let db = urlparser.db;
 let hasBeenVisible = [];
 let hasBeenVisibleTmp = [];
@@ -56,7 +99,7 @@ module.exports = module.exports = {
                     layers = visibleLayers;
                 }
 
-                param = 'l=' + encodeURIComponent(layers) + '&db=' + db;
+                param = layers;
             } else {
                 hasBeenVisible = arrayUnique([...hasBeenVisible, ...layerArr ? layerArr : visibleLayers.split(";")]);
 
@@ -66,12 +109,10 @@ module.exports = module.exports = {
                 }
 
                 hasBeenVisibleTmp = hasBeenVisible;
-                param = 'l=' + encodeURIComponent(hasBeenVisible.join(";")) + '&db=' + db;
+                param = hasBeenVisible.join(";");
             }
 
-            $.ajax({
-                url: '/api/legend/' + db + '?' + param,
-                success: function (response) {
+            fetchLegend((param || "").split(";")).then(function (response) {
                     var list = $('<div class="p-0"/>'), li, classUl, title, className;
                     $.each(response, function (i, v) {
                         if (typeof v.id !== "undefined") {
@@ -116,10 +157,8 @@ module.exports = module.exports = {
                     });
                     $(el ? el : '#legend').html(list);
                     resolve();
-                },
-                error: function (err) {
-                    reject(err);
-                }
+            }).catch(function (err) {
+                reject(err);
             });
         })
     }

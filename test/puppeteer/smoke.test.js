@@ -121,7 +121,8 @@ describe(`Smoke`, () => {
         let sqlResponse = false;
         const page = await openApp(`${APP_URL}#osm/13/9.92/57.05/v:${LAYER}`, async (page) => {
             page.on(`response`, response => {
-                if (response.url().indexOf(`/api/sql/`) !== -1 && response.request().method() === `POST`) {
+                // To the v4 API of GC2, or through the proxy of Vidi
+                if (/\/api\/(v4\/)?sql/.test(response.url()) && response.request().method() === `POST`) {
                     sqlResponse = response;
                 }
             });

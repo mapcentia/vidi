@@ -19,6 +19,10 @@
 import ndjsonStream from 'can-ndjson-stream';
 import md5 from 'md5';
 import base64url from './base64url.js';
+
+// The module for the v4 API of GC2 reads the URL with this file's own "geocloud", so it can't be loaded
+// before this file is
+const getGc2Client = () => require('./gc2Client');
 import apiBridgeInstance from "./api-bridge/Queue";
 import {MaplibreVectorTileLayer, MaplibreGeoJSONLayer, MaplibreRasterLayer, MaplibreBaseLayer} from './maplibreLayers';
 
@@ -321,28 +325,33 @@ geocloud = (function () {
             me.loading();
             let retries = 3;
             let timeoutBase = 9000;
+            // The statements of Vidi's own GC2 go to the v4 API of GC2 (see getGc2Client().js). A store for another
+            // GC2 (a host is set, as in the Danish search) keeps calling the API it's set up with.
+            const usesGc2Client = !me.host && (me.uri === "/api/sql" || me.uri === "/api/sql/nocache");
+            const params = {
+                q: me.base64 ? base64url.encode(sql) : sql,
+                base64: me.base64,
+                srs: me.defaults.projection,
+                lifetime: me.defaults.lifetime,
+                client_encoding: me.defaults.clientEncoding,
+                key: me.defaults.key,
+                custom_data: me.custom_data
+            };
             const makeRequest = function () {
                 // Guard against division by zero on the last attempt: a timeout of
                 // Infinity makes jQuery abort the request immediately.
                 const timeout = timeoutBase / Math.max(retries, 1);
                 let isRetrying = false;
-                xhr = $.ajax({
+                const options = {
                     dataType: 'json',
                     contentType: "application/json; charset=utf-8",
                     async: me.defaults.async,
-                    data: JSON.stringify({
-                        q: me.base64 ? base64url.encode(sql): sql,
-                        base64: me.base64,
-                        srs: me.defaults.projection,
-                        lifetime: me.defaults.lifetime,
-                        client_encoding: me.defaults.clientEncoding,
-                        key: me.defaults.key,
-                        custom_data: me.custom_data
-                    }),
+                    data: JSON.stringify(params),
                     url: me.host + me.uri + '/' + me.db,
                     type: me.defaults.method,
                     timeout: timeout,
                     success: async function (response) {
+                        response = getGc2Client().adaptSqlResponse(response);
                         if (response.success === false && doNotShowAlertOnError === undefined) {
                             alert(response.message);
                         }
@@ -427,7 +436,39 @@ geocloud = (function () {
                             me.defaults.error.apply(me, [me, x, t, e]);
                         }
                     }
-                });
+                };
+                if (usesGc2Client) {
+                    // Sent through the SDK. The answer is handled the same way as the one jQuery gets.
+                    const controller = new AbortController();
+                    xhr = {
+                        abort: function () {
+                            controller.abort();
+                        }
+                    };
+                    getGc2Client().fetchSql(params, {
+                        noCache: me.uri === "/api/sql/nocache",
+                        signal: controller.signal,
+                        timeoutMs: timeout
+                    }).then(function (response) {
+                        return response.json();
+                    }).then(function (response) {
+                        if (!controller.signal.aborted) {
+                            return options.success(response);
+                        }
+                    }).catch(function (error) {
+                        if (controller.signal.aborted) {
+                            return;
+                        }
+                        const message = error && error.message ? error.message : "";
+                        options.error({
+                            status: error ? error.status : undefined,
+                            statusText: message,
+                            responseJSON: {success: false, message: message}
+                        }, error && error.name === "TimeoutError" ? "timeout" : "error", error);
+                    });
+                } else {
+                    xhr = $.ajax(options);
+                }
             };
             makeRequest();
             return xhr;
@@ -527,9 +568,20 @@ geocloud = (function () {
 
             const token = loadToken;
             const sql = this.sql;
+            // The statements of Vidi's own GC2 go to the v4 API of GC2 (see getGc2Client().js). A store for another
+            // GC2 keeps calling the API it's set up with.
+            const usesGc2Client = !this.host && (this.uri === "/api/sql" || this.uri === "/api/sql/nocache");
             const url = this.host + this.uri + '/' + this.db + '?q=' + (this.base64 ? encodeURIComponent(base64url.encode(sql)) + "&base64=true" : encodeURIComponent(sql)) +
                 '&srs=4326&client_encoding=' + this.defaults.clientEncoding +
                 '&key=' + this.defaults.key + '&format=ndjson';
+            const params = {
+                q: this.base64 ? base64url.encode(sql) : sql,
+                base64: this.base64,
+                srs: 4326,
+                client_encoding: this.defaults.clientEncoding,
+                key: this.defaults.key,
+                format: "ndjson"
+            };
             let batch = [];
             let total = 0;
             let lastFlush = performance.now();
@@ -569,7 +621,7 @@ geocloud = (function () {
             };
 
             controller = new AbortController();
-            fetch(url, {signal: controller.signal}).then((response) => {
+            (usesGc2Client ? getGc2Client().fetchSql(params, {signal: controller.signal}) : fetch(url, {signal: controller.signal})).then((response) => {
                 if (!response.ok) {
                     throw new Error(response.status + ' ' + response.statusText);
                 }

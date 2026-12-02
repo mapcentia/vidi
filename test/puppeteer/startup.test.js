@@ -79,7 +79,8 @@ const openApp = async (url, options = {}) => {
         if (path.indexOf(`/api/wms/`) !== -1 && layers.split(`,`).indexOf(LAYER) !== -1) {
             page.layerRequests.push({metaIsReleased: page.metaIsReleased});
         }
-        if (path.indexOf(`/api/sql/`) !== -1 && request.method() === `POST`) {
+        // SQL goes to the v4 API of GC2, and for virtual layers through the proxy of Vidi
+        if (/\/api\/(v4\/)?sql/.test(path) && request.method() === `POST`) {
             page.vectorRequests.push({metaIsReleased: page.metaIsReleased});
         }
         // Meta data of the whole schema, and not of single layers

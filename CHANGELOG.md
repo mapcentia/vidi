@@ -21,6 +21,13 @@ and this project adheres to [CalVer](https://calver.org/).
     through an external OpenID provider is not moved yet.
   - The service worker handles requests for the v4 API of GC2 like the API of Vidi: they are always
     made, with their headers, and the cache is only used when the network fails.
+  - Second step: SQL and legends. Vector layers, WebGL layers, feature info, downloads, the autocomplete
+    of filters and "fit bounds to filter" send their statements to `/api/v4/sql` (with the token of a
+    signed in user) or `/api/v4/sql/database/{db}` (without one) through the SDK, and legends come from
+    `/api/v4/legends`. Without a token SQL runs as the default user of the database, so **anonymous use
+    needs a default user in GC2**. Still through the proxy `/api/sql`: statements with `custom_data`
+    (feature info on raster values), stored results and prints. The service worker
+    keeps the answers of statements to the v4 API for offline use the way it does for the proxy.
 - Vector tile (MVT) and WebGL layers are drawn by MapLibre GL JS instead of the Leaflet plugins
   `Leaflet.VectorGrid` and `Leaflet.glify`, which are removed from the build. All MapLibre layers,
   including base layers of type `MVT`, are drawn in one shared MapLibre map with a single WebGL

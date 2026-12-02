@@ -7,7 +7,7 @@
  *   node test/fake-gc2/index.js 3098
  *   GC2_HOST_OVERRIDE=http://127.0.0.1:3098 PORT=3099 node index.js
  *
- * What it covers: the options, meta data and map views of the v4 API, and of the older API: meta data,
+ * What it covers: the options, meta data, map views, SQL and legends of the v4 API, and of the older API: meta data,
  * settings, base layers, legend, configurations, sessions, the key-value store
  * (also used for state snapshots), SQL, search and the map images of layers. Calls it doesn't know are
  * answered with 404 and written to the console, so a missing one is easy to spot.
@@ -137,7 +137,7 @@ const create = () => {
         return send(405, {success: false, message: `Method not allowed`});
     };
 
-    const handleSql = (body, send) => {
+    const handleSql = (body, send, sendRaw, isV4 = false) => {
         let parameters;
         try {
             parameters = JSON.parse(body);
@@ -157,16 +157,27 @@ const create = () => {
         }
         const typeOf = (name) => name === `gid` ? `int4` : (name === `the_geom` ? `geometry` : `varchar`);
         const names = [`gid`, `navn`, `the_geom`];
-        return send(200, {
-            success: true,
+        const features = layer.features.map(feature => ({
+            type: `Feature`,
+            geometry: feature.geometry,
+            properties: {gid: feature.gid, navn: feature.navn}
+        }));
+        // The v4 API takes "output_format" where the v2 API takes "format"
+        const format = parameters.output_format || parameters.format || `geojson`;
+        // One feature on each line, as GC2 streams them
+        if (format === `ndjson`) {
+            return sendRaw(200, `text/plain; charset=utf-8`, features.map(feature => JSON.stringify(feature)).join(`\n`) + `\n`);
+        }
+        const collection = {
             forStore: names.map(name => ({name, type: typeOf(name)})),
-            forGrid: names.map(name => ({header: name, dataIndex: name, type: typeOf(name), typeObj: null})),
             type: `FeatureCollection`,
-            features: layer.features.map(feature => ({
-                type: `Feature`,
-                geometry: feature.geometry,
-                properties: {gid: feature.gid, navn: feature.navn}
-            })),
+            features
+        };
+        // The v2 API has more around the features than the v4 API
+        return send(200, isV4 ? collection : {
+            success: true,
+            forGrid: names.map(name => ({header: name, dataIndex: name, type: typeOf(name), typeObj: null})),
+            ...collection,
             _auth_check: {auth_level: `Write`, success: true, is_auth: false, session: null}
         });
     };
@@ -235,6 +246,15 @@ const create = () => {
         if (version === `v4` && resource === `map` && rest[0] === `database` && rest[2] === `schema`) {
             return send(200, MAP_VIEWS[rest[3]] || {center: null, zoom: null, extent: null, extent_restrict: null, zoom_restrict: null});
         }
+        if (version === `v4` && resource === `sql` && rest[0] === `database` && req.method === `POST`) {
+            return handleSql(body, send, sendRaw, true);
+        }
+        if (version === `v4` && resource === `legends` && rest[0] === `database`) {
+            const icon = getImage(17, 17).toString(`base64`);
+            const asked = rest.slice(2).join(`/`).split(`,`).filter(e => e !== ``);
+            return send(200, LAYERS.filter(layer => asked.indexOf(getLayerKey(layer)) !== -1 || asked.indexOf(layer.schema) !== -1)
+                .map(layer => ({id: getLayerKey(layer), title: layer.title, classes: [{name: layer.table, expression: null, img: icon}]})));
+        }
         if (version === `v4`) {
             return send(401, {success: false, message: `No token in header`, code: 401, errorCode: `MISSING_TOKEN`});
         }
@@ -278,7 +298,7 @@ const create = () => {
             });
         }
         if (version === `v2` && (resource === `sql` || resource === `sqlwrapper`)) {
-            return handleSql(body, send);
+            return handleSql(body, send, sendRaw);
         }
         if (version === `v2` && resource === `elasticsearch`) {
             return send(200, {took: 1, timed_out: false, hits: {total: {value: 0, relation: `eq`}, max_score: null, hits: []}});

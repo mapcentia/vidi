@@ -49,6 +49,14 @@ const quote = (string) => `'` + string.replace(/'/g, `''`) + `'`;
         client_id: `gc2-cli`
     }, [201])).access_token;
 
+    // Without a token SQL runs as the default user of the database, so anonymous use of Vidi needs one
+    await call(`POST`, `/api/v4/users`, {
+        name: `guest`,
+        email: `guest@example.com`,
+        password: PASSWORD,
+        default_user: true
+    }, [201]);
+
     for (const layer of LAYERS) {
         const key = `${layer.schema}.${layer.table}`;
         await call(`POST`, `/api/v4/schemas/${layer.schema}/tables`, {

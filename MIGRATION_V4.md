@@ -28,11 +28,33 @@ this repo, so the dependency has to be changed to the released version before th
 | Meta data | `GET /api/v4/meta/database/{db}/{query}` without a token and `GET /api/v4/meta/{query}` with one, translated to the shape of v1 by `browser/modules/metaAdapter.js` | A print fetches meta data through `/api/meta`, as the browser on the server has the session and not the token. `conflictSearch` fetches it on the server |
 | Sign in | The token of the code flow is kept (`public/openid.html`) and renewed (`gc2Client.js`), and the session extension ends the session when it can't be | The session on the server is still started with `/api/v2/session/token`, for the proxies. External OpenID providers are not moved |
 | Where GC2 is | `/api/gc2/host` on the Vidi server, from `gc2.publicHost` or `gc2.host` | |
+| SQL | `POST /api/v4/sql` with a token and `POST /api/v4/sql/database/{db}` without one, through `requestRaw()` of the SDK (`gc2Client.fetchSql()`), for vector layers, WebGL layers (NDJSON), feature info, downloads, the autocomplete of filters and "fit bounds to filter" | Statements with `custom_data` (feature info on raster values) or `store`, prints, `conflictSearch` on the server, and the Danish search, which calls another GC2 |
+| Legends | `GET /api/v4/legends/database/{db}/{layers}` with the SDK (`gc2Client.getLegend()`) | Prints |
 
-Everything else (SQL, map images, legend, key-value and snapshots, features, search, configurations) is
-unchanged and goes through the proxies.
+Everything else (map images, key-value and snapshots, features, search, configurations) is unchanged and goes
+through the proxies.
 
 What was found on the way:
+
+- **Anonymous SQL needs a default user.** Without a token a statement runs as the default user of the
+  database, and without one GC2 answers 404 `NO_DEFAULT_USER_FOUND`, so vector layers and feature info don't
+  work for anonymous visitors. The default user needs no privileges for layers that are open for reading
+  (verified in a clean GC2).
+- **SQL through the SDK.** The stores of Vidi stream NDJSON, abort requests and have timeouts, which
+  `Sql.exec()` could not do. The SDK got `signal`, `timeoutMs` and raw answers for it (not committed in
+  gc2-js-sdk, version still 0.3.14). Vidi uses `requestRaw()` of the SDK's client, because the statements that
+  are not for offline use are marked in the URL (`?nocache=1`) for the service worker, which `execRaw()` can't
+  do.
+- **The CSV of v4 had no geometry.** Fixed in GC2 (`geo_format` was not passed on; geocloud2 branch
+  `fix/v4-sql-geo-format`, not committed), so downloads are moved too.
+- **`custom_data`.** The v2 API only uses it for feature info on raster values (a list of nine values, sent
+  from `browser/modules/sqlQuery.js`), which has no counterpart in v4, so those statements stay on the proxy.
+  Virtual layers don't send it: the store of a vector layer always has `custom_data: null`
+  (`browser/modules/layerTree/index.js`), so their statements go to v4 like those of other vector layers
+  (verified). The service worker still has code for `custom_data.virtual_layer`, which nothing sends.
+- **v4 is strict about the body of a statement:** unknown fields are refused, and `srs` must be a number.
+- **Rate limit:** statements with a token count against the limit of 120 calls a minute. Feature info sends
+  one statement for each layer that is on, and a vector layer with dynamic load one for each move of the map.
 
 - **The service worker** took requests for the host of GC2 as files: it dropped the `Authorization` header and
   answered from the cache first. Requests for `/api/v4/` are handled as API calls now.
@@ -93,6 +115,7 @@ either (404 `NO_DEFAULT_USER_FOUND`).
 | Protected layers as map images | The token is only read from the `Authorization` header, which `<img>` and Leaflet's tile layers can't send. Solved in Vidi and not in GC2, see "Protected layers as images" |
 | Login with an external OpenID provider (`/api/v2/session/token`) | No replacement found |
 | Preflight requests | The `OPTIONS` answers have no `Access-Control-Max-Age`, so each request with a token costs a preflight |
+| Feature info on raster values | The v2 `sqlwrapper` looks the values of a raster up when `custom_data` is a list of nine values. No counterpart in v4 |
 | Rate limit | 120 calls a minute for each token by default (1200 for OWS). Too low for a map client, so it has to be configured. Calls without a token are not limited |
 | Symbols, search | Need a token; a guest token is enough for symbols, search is only allowed in `public`, the user's own schema and `publicSchemas` |
 

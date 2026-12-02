@@ -1,6 +1,6 @@
 /**
  * Tests of the parts of Vidi that are moved to the v4 API of GC2 (see MIGRATION_V4.md): the options of
- * GC2, meta data and the map view of a schema. The browser must fetch them from GC2 itself, and no longer
+ * GC2, meta data, the map view of a schema, SQL and legends. The browser must fetch them from GC2 itself, and no longer
  * through the proxies of Vidi.
  *
  * Runs against a local Vidi (see test/helpers.js). Signing in is not covered here: it takes the sign in
@@ -10,6 +10,7 @@
 const {expect} = require("chai");
 const helpers = require("./../helpers");
 
+const LAYER = process.env.VIDI_TEST_LAYER || `public.punkt`;
 const SCHEMA = `public`;
 const APP_URL = `${helpers.PAGE_URL_BASE}app/${helpers.DATABASE}/${SCHEMA}/`;
 
@@ -93,6 +94,24 @@ describe(`The v4 API of GC2`, () => {
         expect(inTree.length).to.be.above(0);
         // Layers without a group are not shown, so the tree can have fewer than GC2
         inTree.forEach(key => expect(relations).to.include(key));
+        expect(page.errors).to.deep.equal([]);
+    });
+
+    it(`sends the SQL of a vector layer and its legend to GC2 and not through the proxies`, async () => {
+        const page = await openApp(`${APP_URL}#osm/11/9.9/57.05/v:${LAYER}`);
+        await helpers.sleep(3000);
+        const toGc2 = page.requests.filter(r => !r.toVidi);
+        const sql = toGc2.filter(r => r.method === `POST` && r.path.indexOf(`/api/v4/sql`) === 0);
+        expect(sql.length, `no SQL request to GC2`).to.equal(1);
+        expect(sql[0].status).to.equal(200);
+        expect(toGc2.some(r => r.method === `GET` && r.path.indexOf(`/api/v4/legends/database/${helpers.DATABASE}/`) === 0), `no legend request to GC2`).to.be.true;
+
+        const toProxies = page.requests.filter(r => r.toVidi && /^\/api\/(sql|legend)(\/|$)/.test(r.path)).map(r => r.path);
+        expect(toProxies).to.deep.equal([]);
+        // The features are drawn, and the layer is in the legend
+        const drawn = await page.evaluate(() => document.querySelectorAll(`.leaflet-pane path.leaflet-interactive, .leaflet-marker-pane > *`).length);
+        expect(drawn).to.be.above(0);
+        expect(await page.evaluate(() => document.querySelectorAll(`#legend .legend-img`).length)).to.be.above(0);
         expect(page.errors).to.deep.equal([]);
     });
 

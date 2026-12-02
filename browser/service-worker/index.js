@@ -14,6 +14,12 @@ const GC2_API_REG_EXP = /\/api\/v4\//;
  * the headers it has (a token for one), and the cached answer is only used when the network fails. Other
  * requests are for files, which are taken from the cache and requested by their URL alone.
  */
+/**
+ * Tells if a request is a SQL statement: through the proxy of Vidi (/api/sql) or straight to the v4 API of GC2
+ * (/api/v4/sql). The answers of such requests can be kept for offline use, see normalizeTheURLForFetch().
+ */
+const isSqlUrl = (url) => url.indexOf(`api/sql`) !== -1 || url.indexOf(`api/v4/sql`) !== -1;
+
 const isApiCall = (url) => new RegExp(self.registration.scope + API_ROUTES_START).test(url) || GC2_API_REG_EXP.test(url);
 const LOG = false;
 const LOG_FETCH_EVENTS = false;
@@ -101,6 +107,10 @@ let extensionsIgnoredForCaching = ['JPEG', 'jpeg', 'jpg', 'PNG', 'TIFF', 'BMP'];
 let urlsIgnoredForCaching = [{
     regExp: true,
     requested: '/api/sql/nocache/'
+}, {
+    // The same for a statement sent straight to the v4 API of GC2
+    regExp: true,
+    requested: '/api/v4/sql.*[?&]nocache='
 }, {
     // A cached answer could sign the user out, or hide that the session is dead
     regExp: true,
@@ -268,7 +278,7 @@ class Keeper {
  * Key-value store for keeping extracted POST data for the specific URL
  */
 let URLToPostDataKeeper = new Keeper(`VIDI_URL_TO_POST_DATA_KEY`, (key) => {
-    if (!key || key.indexOf(`api/sql`) === -1) {
+    if (!key || !isSqlUrl(key)) {
         throw new Error(`Invalid URL ${key}`);
     }
 });
@@ -331,7 +341,7 @@ const normalizeTheURLForFetch = (event) => {
     let _URL = event.request.url;
     let result = new Promise((resolve, reject) => {
         let cleanedRequestURL = normalizeTheURL(_URL);
-        if (event && event.request.url.indexOf('/api/sql') !== -1) {
+        if (event && isSqlUrl(event.request.url)) {
             let clonedRequest = event.request.clone();
 
             /**
@@ -719,7 +729,7 @@ self.addEventListener('fetch', (event) => {
         } else {
             let result = new Promise((resolve, reject) => {
                 return caches.open(CACHE_NAME).then((cache) => {
-                    if (cleanedRequestURL.indexOf('/api/sql') > -1) {
+                    if (isSqlUrl(cleanedRequestURL)) {
 
                         /**
                          * Looks for correct response for the request considering following factors:
@@ -965,7 +975,7 @@ self.addEventListener('fetch', (event) => {
 
     // The browser calls the v4 API of GC2 directly, on the host of GC2. Reading goes the same way as the
     // API of Vidi (isApiCall() below). Everything else, like fetching a token, must reach GC2 untouched.
-    if (GC2_API_REG_EXP.test(event.request.url) && event.request.method !== 'GET') {
+    if (GC2_API_REG_EXP.test(event.request.url) && event.request.method !== 'GET' && !isSqlUrl(event.request.url)) {
         requestShouldBeBypassed = true;
     }
 
