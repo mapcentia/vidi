@@ -379,16 +379,22 @@ module.exports = module.exports = {
 
                 let webGLDataStores = layerTree.getWebGLStores();
                 if (webGLLayerId in webGLDataStores) {
+                    // The filters and the load strategy are part of the SQL of the store. They may have been
+                    // changed while the layer was shown as another type, so the store is made again.
+                    const oldStore = webGLDataStores[webGLLayerId];
+                    layerTree.createWebGLStore(meta.getMetaByKey(gc2Id));
+                    if (oldStore) oldStore.destroy();
+                    webGLDataStores = layerTree.getWebGLStores();
                     backboneEvents.get().trigger("startLoading:layers", webGLLayerId);
                     // The layer is added to the map before the load, so the features are drawn
                     // while they are streamed from the server
                     cloud.get().layerControl.addOverlay(webGLDataStores[webGLLayerId].layer, webGLLayerId);
                     cloud.get().map.addLayer(webGLDataStores[webGLLayerId].layer);
-                    webGLDataStores[webGLLayerId].load(true, () => {
-                        _self.checkLayerControl(webGLLayerId, doNotLegend, setupControls);
-
-                        resolve();
-                    });
+                    webGLDataStores[webGLLayerId].load(true);
+                    // The tools of the layer are set up right away, as for a vector layer, so a filter can
+                    // be set while the features are streamed
+                    _self.checkLayerControl(webGLLayerId, doNotLegend, setupControls);
+                    resolve();
                 } else if (failedBefore !== false) {
                     if (failedBefore.reason === `NO_WEBGL_DATA_STORE`) {
                         console.error(`Failed to switch layer while attempting to get the WebGL data store for ${webGLLayerId} (probably it is not the WebGL layer)`);

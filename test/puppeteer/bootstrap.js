@@ -11,7 +11,8 @@ const executablePath = helpers.getChromePath();
 const opts = {
     headless: true,
     timeout: 10000,
-    args: ["--no-sandbox"]
+    // The last three let MapLibre draw without a graphics card (WebGL layers and vector tiles)
+    args: ["--no-sandbox", "--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--ignore-gpu-blocklist"]
 };
 if (executablePath) {
     opts.executablePath = executablePath;

@@ -106,6 +106,11 @@ and this project adheres to [CalVer](https://calver.org/).
   content, so the first contentful paint came when all scripts were run.
 
 ### Added
+- WebGL layers can be loaded dynamically, like vector layers: with "Dynamic load" on (or `load_strategy`
+  "d" in the meta of the layer) only the features in the view are fetched, and they are fetched again
+  when the map leaves the area that was loaded. The features stay in the map until the new ones arrive.
+- WebGL layers have the "Search" and "Download" tools, and the tools of a WebGL layer can be used while its
+  features are loaded, so a filter can be set without waiting for the layer.
 - The API and puppeteer tests start a fake GC2 (`test/fake-gc2`) and a Vidi that uses it, so `npm test` no
   longer needs a running GC2 with a test database. Set `VIDI_TEST_URL` to test against a real one. See
   `test/README.md`.
@@ -174,6 +179,8 @@ and this project adheres to [CalVer](https://calver.org/).
   without the header, so the whole file was downloaded (and cached) instead of the requested byte range.
 
 ### Fixed
+- A layer that is switched to WebGL keeps the filters that were set while it was shown as another type.
+  The store of the WebGL layer was made when the layer tree was built, with the filters of that moment.
 - The server no longer goes down when the host of the run-time config files (`configUrl`) can't be
   reached. The request for the config is answered with 502 instead.
 - The active layers were switched on twice when the service worker got ready after the layer tree was

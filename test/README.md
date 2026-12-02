@@ -16,6 +16,8 @@ https://travis-ci.org/sashuk/vidi
 PUPPETEER_EXECUTABLE_PATH="/path/to/chrome" VIDI_TEST_LAYER=public.my_layer npx mocha test/puppeteer/bootstrap.js -t 100000 test/puppeteer/crossMultiSelect.test.js
 ```
 
+`test/puppeteer/webgl.test.js` tests layers shown as WebGL: that the filter follows when the type is changed, the tools of the layer and dynamic load. The browser is started with software rendering, so MapLibre can draw without a graphics card; the tests are skipped if the browser has no WebGL 2.
+
 `test/puppeteer/v4.test.js` tests the parts that are moved to the v4 API of GC2 (see `MIGRATION_V4.md`): that the browser fetches options, meta data and the map view from GC2 itself and not through the proxies. `test/unit/metaAdapter.test.js` tests the translation of meta data from v4 to the shape the rest of Vidi reads. Signing in is not covered by a test: it takes the sign in page of a real GC2.
 
 ### The fake GC2

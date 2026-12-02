@@ -708,28 +708,35 @@ module.exports = {
                             }
                         }
                     } else if (desiredSetupType === LAYER.WEBGL) {
-                        // WebGL layers can be filtered and styled. The other tools are not supported.
+                        // WebGL layers can be filtered, styled, searched, downloaded and loaded dynamically.
+                        // The other tools are not supported.
                         hideAddFeature();
                         hideOfflineMode();
-                        hideLoadStrategy();
                         hideTableView();
                         hideOpacity();
                         hideLabels();
-                        hideSearch();
-                        hideDownload();
                         if (layerIsEnabled) {
-                            // Filters and style should be kept opened after setLayerState()
+                            // The tools should be kept opened after setLayerState()
                             if ($(container).attr(`data-last-layer-type`) !== desiredSetupType) {
                                 hideFilters();
                                 hideStyleFn();
+                                hideLoadStrategy();
+                                hideSearch();
+                                hideDownload();
                                 deactivateAll();
                             }
                             $(container).find('.js-settings-panel-btn').prop(`disabled`, false);
                             $(container).find(`.js-toggle-filters`).show(0);
                             $(container).find(`.js-toggle-style`).show(0);
+                            $(container).find(`.js-toggle-load-strategy`).show(0);
+                            $(container).find(`.js-toggle-search`).show(0);
+                            $(container).find(`.js-toggle-download`).show(0);
                         } else {
                             hideFilters();
                             hideStyleFn();
+                            hideLoadStrategy();
+                            hideSearch();
+                            hideDownload();
                             hideSettingsBtn();
                             deactivateAll();
                         }
@@ -976,7 +983,8 @@ module.exports = {
         parsedMeta = _self.parseLayerMeta(layer);
     }
 
-    if (isVectorLayer) {
+    // Vector and WebGL layers can be loaded dynamically: only the features in the view
+    if (isVectorLayer || isWebGLLayer) {
         // Filling up default dynamic load values if they are absent
         if (layerKey in moduleState.dynamicLoad === false || [true, false].indexOf(moduleState.dynamicLoad[layerKey]) === -1) {
             if (`load_strategy` in parsedMeta && parsedMeta.load_strategy) {
@@ -989,6 +997,9 @@ module.exports = {
                 }
             }
         }
+    }
+
+    if (isVectorLayer) {
         let pointToLayerFn = moduleState.vectorStyles?.[layerKey]?.pointToLayerFn ? moduleState.vectorStyles[layerKey].pointToLayerFn : parsedMeta.point_to_layer && parsedMeta.point_to_layer !== "" ? parsedMeta.point_to_layer : null;
         if (pointToLayerFn && pointToLayerFn !== '') {
             try {
@@ -1301,7 +1312,7 @@ module.exports = {
                         // Reload should always occur except times when current bbox is completely inside
                         // of the previously requested bbox (extended one in gc2cloud.js) kept in corresponding store
                         let needToReload;
-                        if (layerPrefix === LAYER.VECTOR && ((parsedMeta && `load_strategy` in parsedMeta && parsedMeta.load_strategy === `d`)
+                        if ((layerPrefix === LAYER.VECTOR || layerPrefix === LAYER.WEBGL) && ((parsedMeta && `load_strategy` in parsedMeta && parsedMeta.load_strategy === `d`)
                             || (layerKeyNoPrefix in moduleState.dynamicLoad && moduleState.dynamicLoad[layerKeyNoPrefix] === true)) && localTypeStores?.[layerKey]) {
                             needToReload = true;
                             let currentMapBBox = cloud.get().map.getBounds();
@@ -3898,7 +3909,7 @@ module.exports = {
             parsedMeta = _self.parseLayerMeta(layer);
         }
 
-        let {isVectorLayer, isRasterTileLayer, isVectorTileLayer} = layerTreeUtils.getPossibleLayerTypes(layer);
+        let {isVectorLayer, isRasterTileLayer, isVectorTileLayer, isWebGLLayer} = layerTreeUtils.getPossibleLayerTypes(layer);
         let layerContainer = ($(`[data-gc2-layer-key="${layerKeyWithGeom}"]`).length === 1 ? $(`[data-gc2-layer-key="${layerKeyWithGeom}"]`) : (virtualContainer ? virtualContainer : false));
         if ($(layerContainer).length === 1) {
             if ($(layerContainer).attr(`data-widgets-were-initialized`) !== `true`) {
@@ -4113,7 +4124,7 @@ module.exports = {
                     }, 10);
                 }
 
-                if (isVectorLayer) {
+                if (isVectorLayer || isWebGLLayer) {
                     if (isVirtual === false) {
                         let value = false;
                         if (layerKey in moduleState.dynamicLoad && [true, false].indexOf(moduleState.dynamicLoad[layerKey]) !== -1) {
@@ -4346,8 +4357,15 @@ module.exports = {
         moduleState.dynamicLoad[layerKey] = dynamicLoadIsEnabled;
         let correspondingLayer = meta.getMetaByKey(layerKey);
         backboneEvents.get().trigger(`${MODULE_NAME}:dynamicLoadLayersChange`);
-        _self.createStore(correspondingLayer);
-        _self.reloadLayer(LAYER.VECTOR + ':' + layerKey);
+        // The load strategy is part of the SQL of the store of the type the layer is shown as
+        if (_self.getActiveLayers().indexOf(LAYER.WEBGL + ':' + layerKey) !== -1) {
+            // The store is made again when the layer is switched on, see switchLayer.enableWebGL()
+            _self.clearWebGLSelection();
+            _self.reloadLayer(LAYER.WEBGL + ':' + layerKey, false, false, false);
+        } else {
+            _self.createStore(correspondingLayer);
+            _self.reloadLayer(LAYER.VECTOR + ':' + layerKey);
+        }
     },
 
     onChangeLabelsHandler: ({layerKey, labelsAreEnabled}) => {

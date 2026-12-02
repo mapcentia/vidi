@@ -71,7 +71,7 @@ const quote = (string) => `'` + string.replace(/'/g, `''`) + `'`;
                     title: layer.title,
                     group: layer.group,
                     sort_id: layer.sortId,
-                    properties: {vidi_layer_type: `t,v`, default_layer_type: `t`}
+                    properties: {vidi_layer_type: `t,v,w`, default_layer_type: `t`}
                 }
             }
         }, [200, 303]);

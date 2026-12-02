@@ -325,7 +325,7 @@ geocloud = (function () {
             me.loading();
             let retries = 3;
             let timeoutBase = 9000;
-            // The statements of Vidi's own GC2 go to the v4 API of GC2 (see getGc2Client().js). A store for another
+            // The statements of Vidi's own GC2 go to the v4 API of GC2 (see gc2Client.js). A store for another
             // GC2 (a host is set, as in the Danish search) keeps calling the API it's set up with.
             const usesGc2Client = !me.host && (me.uri === "/api/sql" || me.uri === "/api/sql/nocache");
             const params = {
@@ -563,12 +563,27 @@ geocloud = (function () {
 
         this.load = function (showAlertOnError = true, onLoadCallback) {
             me.abort();
-            me.layer.clear();
+            // When the layer is loaded again (dynamic load), the features it has stay in the map until the
+            // first of the new ones arrive, so the layer doesn't blink each time the map is moved
+            let clearIsPending = me.layer.getFeatures().length > 0;
             me.loading();
 
             const token = loadToken;
-            const sql = this.sql;
-            // The statements of Vidi's own GC2 go to the v4 API of GC2 (see getGc2Client().js). A store for another
+            let sql = this.sql;
+            // Dynamic load: only the features in the view, with a margin around it, are fetched. The
+            // margin is remembered, so the layer is not loaded again before the map leaves it.
+            const map = me.defaults.map || me.layer._map;
+            if (map && typeof map.getBounds === "function") {
+                const extendedBounds = map.getBounds().pad(0.3);
+                me.buffered_bbox = extendedBounds;
+                sql = sql.replace("{centerX}", map.getCenter().lat.toString())
+                    .replace("{centerY}", map.getCenter().lng.toString())
+                    .replace("{maxY}", extendedBounds.getNorth())
+                    .replace("{maxX}", extendedBounds.getEast())
+                    .replace("{minY}", extendedBounds.getSouth())
+                    .replace("{minX}", extendedBounds.getWest());
+            }
+            // The statements of Vidi's own GC2 go to the v4 API of GC2 (see gc2Client.js). A store for another
             // GC2 keeps calling the API it's set up with.
             const usesGc2Client = !this.host && (this.uri === "/api/sql" || this.uri === "/api/sql/nocache");
             const url = this.host + this.uri + '/' + this.db + '?q=' + (this.base64 ? encodeURIComponent(base64url.encode(sql)) + "&base64=true" : encodeURIComponent(sql)) +
@@ -593,6 +608,10 @@ geocloud = (function () {
                 }
                 lastFlush = performance.now();
                 if (batch.length > 0 && token === loadToken) {
+                    if (clearIsPending) {
+                        clearIsPending = false;
+                        me.layer.clear();
+                    }
                     total += batch.length;
                     me.layer.addFeatures(batch);
                     batch = [];
@@ -614,6 +633,12 @@ geocloud = (function () {
             const done = () => {
                 if (token !== loadToken) return;
                 controller = null;
+                // Nothing came, so the features from the last load are still there
+                if (clearIsPending) {
+                    clearIsPending = false;
+                    me.layer.clear();
+                }
+                me.featuresLimitReached = me.maxFeaturesLimit !== false && parseInt(me.maxFeaturesLimit) > 0 && total >= parseInt(me.maxFeaturesLimit);
                 // Shares the list of features with the layer
                 me.geoJSON = {type: "FeatureCollection", features: me.layer.getFeatures()};
                 if (me.onLoad) me.onLoad(me);
