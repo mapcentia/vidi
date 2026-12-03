@@ -52,6 +52,8 @@ const timestamp = () => new Date().toISOString().replace(`T`, ` `).replace(/\.\d
  */
 const create = () => {
     const keyValues = new Map();
+    const GUEST_TOKEN = `fake-guest-token`;
+    const GUEST_USER = `guest`;
     const sessions = new Set();
     let nextId = 1;
 
@@ -258,12 +260,56 @@ const create = () => {
             return send(200, LAYERS.filter(layer => asked.indexOf(getLayerKey(layer)) !== -1 || asked.indexOf(layer.schema) !== -1)
                 .map(layer => ({id: getLayerKey(layer), title: layer.title, classes: [{name: layer.table, expression: null, img: icon}]})));
         }
-        // A public key is read without a token. The keys of the fake are made through the v2 API and have
-        // no owner, which GC2 takes as public.
-        if (version === `v4` && resource === `keyvalue` && rest[0] === `database` && req.method === `GET` && rest[2]) {
-            const entry = keyValues.get(decodeURIComponent(rest[2]));
-            return entry ? send(200, {id: entry.id, key: entry.key, value: JSON.parse(entry.value), owner: null, public: true}) :
-                send(404, {success: false, message: `Key not found`, code: 404, errorCode: `KEY_NOT_FOUND`});
+        // A guest token is for the default user of the database, which the fake calls "guest"
+        if (version === `v4` && resource === `oauth` && rest[0] === `guest` && req.method === `POST`) {
+            return send(200, {access_token: GUEST_TOKEN, refresh_token: GUEST_TOKEN, token_type: `bearer`, expires_in: 3600, scope: ``});
+        }
+        if (version === `v4` && resource === `keyvalue`) {
+            const v4Entry = (entry) => ({id: entry.id, key: entry.key, value: JSON.parse(entry.value), owner: entry.owner || null, public: entry.owner ? entry.public === true : false});
+            const notFound = () => send(404, {success: false, message: `Key not found`, code: 404, errorCode: `KEY_NOT_FOUND`});
+            // A public key is read without a token. The keys made through the v2 API have no owner, which
+            // GC2 takes as public.
+            if (rest[0] === `database`) {
+                const entry = keyValues.get(decodeURIComponent(rest[2] || ``));
+                return req.method === `GET` && entry && (!entry.owner || entry.public) ? send(200, v4Entry(entry)) : notFound();
+            }
+            // The other routes take a token, and the guest token is the only one the fake knows
+            if (req.headers.authorization !== `Bearer ${GUEST_TOKEN}`) {
+                return send(401, {success: false, message: `No token in header`, code: 401, errorCode: `MISSING_TOKEN`});
+            }
+            const key = decodeURIComponent(rest[0] || ``);
+            const entry = keyValues.get(key);
+            const isOwn = entry && entry.owner === GUEST_USER;
+            if (req.method === `GET` && !key) {
+                const prefix = url.searchParams.get(`prefix`) || ``;
+                return send(200, [...keyValues.values()].filter(e => e.key.indexOf(prefix) === 0 && (!e.owner || e.public || e.owner === GUEST_USER)).map(v4Entry));
+            }
+            if (req.method === `GET`) {
+                return entry && (!entry.owner || entry.public || isOwn) ? send(200, v4Entry(entry)) : notFound();
+            }
+            if (req.method === `POST`) {
+                if (entry) {
+                    return send(409, {success: false, message: `Key exists`, code: 409, errorCode: `KEY_EXISTS`});
+                }
+                const data = JSON.parse(body);
+                keyValues.set(key, {id: nextId++, key, value: toJsonbText(data.value), created: timestamp(), updated: timestamp(), owner: GUEST_USER, public: data.public === true});
+                return sendRaw(201, `text/plain`, ``);
+            }
+            if (req.method === `PATCH` || req.method === `DELETE`) {
+                // The keys of others are answered as if they are not there
+                if (!isOwn) {
+                    return notFound();
+                }
+                if (req.method === `DELETE`) {
+                    keyValues.delete(key);
+                    return sendRaw(204, `text/plain`, ``);
+                }
+                const data = JSON.parse(body);
+                if (`value` in data) entry.value = toJsonbText(data.value);
+                if (`public` in data) entry.public = data.public === true;
+                entry.updated = timestamp();
+                return sendRaw(303, `text/plain`, ``);
+            }
         }
         if (version === `v4`) {
             return send(401, {success: false, message: `No token in header`, code: 401, errorCode: `MISSING_TOKEN`});

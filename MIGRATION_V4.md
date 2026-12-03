@@ -32,7 +32,7 @@ this repo, so the dependency has to be changed to the released version before th
 | Legends | `GET /api/v4/legends/database/{db}/{layers}` with the SDK (`gc2Client.getLegend()`) | Prints |
 | Map images | `/api/v4/ows/schema/{schema}/database/{db}` and `/api/v4/mapcache/database/{db}/...` straight from the browser for layers that are open for reading, and for all layers drawn by MapLibre (vector tiles, and raster layers with `rasterLayersInMaplibre`), which get the token in a header (`gc2Client.getHeadersFor()`, `transformRequest` in `maplibreLayers.js`) | Layers that need a login and are drawn by Leaflet go through `/api/wms` and `/api/mapcache`. The proxy calls the v4 API with the token from a cookie (`controllers/gc2/token.js`), or the older API with the session in a print and with auto login. Base layers from another GC2 (TMS) are unchanged |
 | Editor | `POST`, `PATCH` and `DELETE` on `/api/v4/schemas/{schema}/tables/{table}/features` with the token of a signed in user, through the SDK, and without one on the public route `/api/v4/features/database/{db}/schemas/{schema}/tables/{table}` (`gc2Client.features`, used by `browser/modules/api-bridge/index.js`) | Nothing. The proxy `/api/feature` is no longer used by Vidi |
-| State snapshots | Read by id on `/api/v4/keyvalue/database/{db}/{key}` without a token; the snapshots of a signed in user on `/api/v4/keyvalue` with the SDK (`gc2Client.keyvalue`, `browser/modules/stateSnapshots/store.js`) | Snapshots of browsers and old snapshots of users without an owner go through `/api/state-snapshots` to the v2 key-value store; prints and static PNG read through it |
+| State snapshots | Read by id on `/api/v4/keyvalue/database/{db}/{key}` without a token; the snapshots of a signed in user on `/api/v4/keyvalue` with the SDK (`gc2Client.keyvalue`, `browser/modules/stateSnapshots/store.js`) | Snapshots of browsers go through `/api/state-snapshots`, which uses v4 with a guest token. The v2 key-value store is used for databases without a default user and for old snapshots without an owner |
 
 Everything else (search, configurations, the key-value proxy) is unchanged and goes through the proxies.
 
@@ -258,25 +258,33 @@ Done (2026-12-03), in `browser/modules/stateSnapshots/store.js`:
   of the user (`public` is true, the owner is the user). The list is `GET /api/v4/keyvalue?prefix=state_snapshot_`,
   of which the keys the user owns are shown. The `uid` of a token is the same name the session of v2 gave a
   user, also for sub-users (tried out).
-- **Snapshots of a browser** (nobody signed in) still go through the proxy `/api/state-snapshots` to the v2
-  key-value store. They are owned by a cookie, which GC2 knows nothing of.
-- **Snapshots of users from before this** have no owner in GC2 and name their user in the value. They are
-  listed with the others, and changed through the proxy, as only the owner of the database can change them
-  in v4.
+- **Snapshots of a browser** (nobody signed in) go through the proxy `/api/state-snapshots`
+  (`controllers/gc2/stateSnapshots.js`). A browser has no token, so the proxy writes to the key-value store
+  of v4 with a guest token (`POST /api/v4/oauth/guest`), which GC2 gives for the default user of the
+  database. The snapshots of all browsers are then owned by that user in GC2, and the proxy keeps the
+  browsers apart by the cookie, as before. The token is kept by the server for each database until it
+  expires. The OAuth client is `gc2.clientId` in the config (default `gc2-cli`) and must be a public one.
+- **A database without a default user** gives no guest token. The proxy then keeps the snapshots through
+  the v2 key-value store, as before, and tells so in the log of the server.
+- **Snapshots from before this**, of browsers and of users, have no owner in GC2, where only the owner of
+  the database can change them through v4. They are listed with the others and changed through the proxy
+  with the v2 API. (The browser sends the old snapshots of users to the proxy for that.)
+- **The proxy reads** a snapshot by its id from the public route of v4, which prints and static PNG use.
 - **"Seize"** deletes the snapshot of the browser through the proxy and makes it again as the user's in v4
   with the same id, so links keep working. If the second step fails, the snapshot is lost.
 
 The two routes are new in GC2 (working copy of geocloud2, not committed). Tried out in a clean GC2 with a real
 login: list, create as user and as browser, apply, update, seize, a shared link opened without being signed
-in, and delete.
+in, and delete; and for a browser with and without a default user in the database.
 
 Open, to be decided:
 
-- **The snapshots of browsers keep Vidi on the v2 key-value store**, which has no authentication at all. A
-  token of Vidi's own for the proxy doesn't hold: a token is for one database, and one Vidi serves many.
-  What GC2 can offer instead is making public keys without a token under a fixed prefix, where changing one
-  takes a secret chosen by the maker. That is a new anonymous way of writing to GC2, with questions of its
-  own (abuse, life time, size, rate limit).
+- **The v2 key-value store is still used** for databases without a default user and for the old snapshots.
+  When the default user of a database is removed, the snapshots of browsers that were made with the guest
+  token can no longer be changed.
+- **The list of a browser** is all the snapshots the guest can read in the database (its own, the public
+  ones and the old ones), which the proxy picks the ones of the browser from. That's heavy for a database
+  with many snapshots; a filter on a property of the value in GC2 would help.
 - **A migration in GC2** that sets the owner of the old snapshots from the user they name, so sub-users can
   change theirs in v4 and the proxy is not needed for them. It changes data in every database.
 

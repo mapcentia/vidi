@@ -43,8 +43,11 @@ and this project adheres to [CalVer](https://calver.org/).
   - Fifth step: state snapshots. A snapshot is read by its id from the key-value store of v4 without a
     token (`/api/v4/keyvalue/database/{db}/{key}`), which is what a shared link (`?state=`) does. The
     snapshots of a signed in user are kept in the key-value store of v4 with the token of the user, who
-    owns them in GC2. The snapshots of a browser (nobody signed in), and the snapshots of users from before
-    this, still go through the proxy `/api/state-snapshots`.
+    owns them in GC2. The snapshots of a browser (nobody signed in) go through the proxy
+    `/api/state-snapshots`, which now keeps them in the key-value store of v4 with a guest token. That takes
+    a default user in the database; without one, and for snapshots from before this, the proxy uses the v2
+    API as before. The OAuth client the guest token is asked for with is `gc2.clientId` in the config
+    (default `gc2-cli`).
 - Vector tile (MVT) and WebGL layers are drawn by MapLibre GL JS instead of the Leaflet plugins
   `Leaflet.VectorGrid` and `Leaflet.glify`, which are removed from the build. All MapLibre layers,
   including base layers of type `MVT`, are drawn in one shared MapLibre map with a single WebGL
