@@ -495,11 +495,21 @@ module.exports = {
                 }
 
                 if (typeof vidiConfig.searchModules !== "undefined") {
-                    $.each(vidiConfig.searchModules, function (i, v) {
-                        modules.search[v] = require('./search/' + v + '.js');
-                        modules.search[v].set(modules);
+                    // The search that is switched on is loaded too when it's not in the list, so it can be
+                    // picked in a run-time config, where the list can't be set
+                    const searchModules = vidiConfig.searchModules.indexOf(window.vidiConfig.enabledSearch) === -1 ?
+                        vidiConfig.searchModules.concat([window.vidiConfig.enabledSearch]) : vidiConfig.searchModules;
+                    $.each(searchModules, function (i, v) {
+                        try {
+                            modules.search[v] = require('./search/' + v + '.js');
+                            modules.search[v].set(modules);
+                        } catch (e) {
+                            console.warn(`There is no search module "${v}"`);
+                        }
                     });
-                    modules.search[window.vidiConfig.enabledSearch].init(null, null, null, null, 'init');
+                    if (modules.search[window.vidiConfig.enabledSearch]) {
+                        modules.search[window.vidiConfig.enabledSearch].init(null, null, null, null, 'init');
+                    }
                 }
 
                 // Require extensions modules

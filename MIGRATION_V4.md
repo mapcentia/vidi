@@ -34,6 +34,7 @@ this repo, so the dependency has to be changed to the released version before th
 | Editor | `POST`, `PATCH` and `DELETE` on `/api/v4/schemas/{schema}/tables/{table}/features` with the token of a signed in user, through the SDK, and without one on the public route `/api/v4/features/database/{db}/schemas/{schema}/tables/{table}` (`gc2Client.features`, used by `browser/modules/api-bridge/index.js`) | Nothing. The proxy `/api/feature` is no longer used by Vidi |
 | State snapshots | Read by id on `/api/v4/keyvalue/database/{db}/{key}` without a token; the snapshots of a signed in user on `/api/v4/keyvalue` with the SDK (`gc2Client.keyvalue`, `browser/modules/stateSnapshots/store.js`) | Snapshots of browsers go through `/api/state-snapshots`, which uses v4 with a guest token. The v2 key-value store is used for databases without a default user and for old snapshots without an owner |
 | Configurations | `/api/v4/configurations/database/{db}[/{key}]` for the published ones and `/api/v4/configurations[/{key}]` with the token of the owner of the database, read by the proxy `/api/gc2/config` (`controllers/gc2/config.js`) | The proxy is kept on purpose: a configuration can point to other files with `$ref`, which are fetched and put in on the server |
+| Search | The new module `danishSearch` (`browser/modules/search/danishSearch.js`) with the component `@mapcentia/danish-search`, which can search on `POST /api/v4/search/database/{db}/schemas/{schema}/tables/{table}` without a token (`api: "v4"`) | The component searches through v2 unless told otherwise. The older module `danish` and its extra searches (`/api/elasticsearch`) are on v2 |
 
 Everything else (search, the key-value proxy) is unchanged and goes through the proxies.
 
@@ -251,6 +252,41 @@ What is known about the ways, none of them tried out:
 - **Cookie from GC2:** works when Vidi and GC2 are on the same site (the same registrable domain, like
   `vidi.example.dk` and `gc2.example.dk`) with `HttpOnly; Secure; SameSite=Lax`. Across sites it takes
   `SameSite=None`, which makes it a third party cookie. Not needed with the chosen way.
+
+## Search
+
+Started (2026-12-03), not done:
+
+- **The module `danishSearch`** is new and built on `@mapcentia/danish-search` (`file:../danish-search` in
+  `package.json`, as the SDK). It's picked with `enabledSearch`, which now also works from a run-time config.
+  The result is shown in the map, or handed to the caller in the shape the older module hands it over in
+  (`this.layer`, `this.geoJSON`), which the conflict search uses.
+- **The component** got the options `client`, `api` (`"v2"` or `"v4"`), an element as `el` and a way to
+  remove itself (not committed in danish-search). Its default is v2, as the national indices on dk.gc2.io
+  don't have the v4 route yet.
+- **The route without a token** is new in GC2 (geocloud2, local master, not pushed):
+  relations with the authentication "Write" or "None" can be searched; a geofence rule for everybody refuses
+  the search.
+- **Tried out** against the indices in `mydb` on localhost, through v2 and through the route of v4 without a
+  token (`api: "v4"`): a full address gives suggestions, and picking one shows it in the map. The two give
+  the same answers. (A geofence rule for everybody in `mydb` made every search without a token answer 403,
+  until it was removed.)
+- **The mapping of the indices.** The component sums up and sorts on columns, which must be `keyword` in the
+  index: `vejnavn`, `postnrnavn`, `postnr` and `kommunekode` of `dar.adgangsadresser_view`, and `ejerlavsnavn`,
+  `litra` and `kommunekode` of `matrikel.jordstykke_view`. It's set in the meta data of the views
+  (`elasticsearch`), next to the analyzers of the `string` columns, and the indices are built again. Done
+  for `mydb` on localhost; after that street names, towns, cadastral districts and parcels give suggestions
+  through v4.
+- **A parcel that is picked** is fetched with its geometry from a relation, which is `matrikel.jordstykke` in
+  the national GC2. On localhost the parcels have no geometry of their own; it's in `matrikel.lodflade`, and
+  the view `matrikel.jordstykke_m_geom` puts the two together. The relation is set with
+  `searchConfig.danishSearch.tables` (`{matrikel: "matrikel.jordstykke_m_geom"}`). Tried out through v4:
+  a parcel that is picked is shown in the map.
+- **Extra searches** (`searchConfig.extraSearches`) are handed to the component in the format of the module
+  `danish`. Tried out through v4 with place names (`geodanmark/stednavne`): a picked name is shown in the map
+  at the `zoom` of the search.
+- **Not moved:** the older module `danish` with its searches for properties (ESR, SFE) and the "advanced"
+  results in the draw module; and the proxy `/api/elasticsearch`.
 
 ## Configurations
 

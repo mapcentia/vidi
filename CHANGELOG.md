@@ -51,6 +51,13 @@ and this project adheres to [CalVer](https://calver.org/).
   - Sixth step: configurations. The proxy `/api/gc2/config` reads the configurations that are kept in GC2
     from the v4 API (`/api/v4/configurations`): the published ones for everybody, and the others too for the
     owner of the database, with the token of the signed in user. Links to configurations are unchanged.
+  - Seventh step: search. New search module `danishSearch`, built on the component
+    `@mapcentia/danish-search`: addresses and cadastral parcels, with the result shown in the map. It's
+    switched on with `enabledSearch: "danishSearch"`, also in a run-time config, and set up in
+    `searchConfig.danishSearch` (`host`, `db`, `tables` and `api`, where `"v4"` is the search of the v4 API
+    of GC2). `searchConfig.extraSearches` gives searches in other indices, e.g. place names, in the
+    same format as in the module `danish`.
+    The older module `danish` is unchanged and still searches through the v2 API.
 - Vector tile (MVT) and WebGL layers are drawn by MapLibre GL JS instead of the Leaflet plugins
   `Leaflet.VectorGrid` and `Leaflet.glify`, which are removed from the build. All MapLibre layers,
   including base layers of type `MVT`, are drawn in one shared MapLibre map with a single WebGL

@@ -1087,6 +1087,21 @@ iframe.leaflet-utfgrid-layer {
   border-bottom-right-radius: 0;
 }
 
+// The search module "danishSearch": the list of suggestions drops down over what's below the input
+.twitter-typeahead.danish-search {
+  position: relative;
+  display: inline-block;
+}
+
+.twitter-typeahead.danish-search .tt-dropdown-menu {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 1000;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
 .get-print-btn {
   display: none;
 }
