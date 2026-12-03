@@ -11,7 +11,6 @@ import {LAYER} from "./layerTree/constants";
 let cloud;
 let meta;
 let _layers;
-let urlparser = require('./urlparser');
 const gc2Client = require('./gc2Client');
 
 /**
@@ -19,23 +18,12 @@ const gc2Client = require('./gc2Client');
  * given as "schema.table", with a prefix when it's not shown as raster tiles ("v:schema.table"), and the
  * answer has the layers under the names they were asked for by.
  *
- * In a print the legend still comes through the proxy of Vidi: the browser on the server has the session
- * of the user and not the token.
- *
  * @param {Array} ids
  *
  * @returns {Promise<Array>} [{id, classes: [{name, expression, img}]}]
  */
 const fetchLegend = (ids) => {
     ids = ids.filter(id => typeof id === "string" && id !== "");
-    if (typeof urlparser.urlVars.session === "string") {
-        return fetch('/api/legend/' + db + '?l=' + encodeURIComponent(ids.join(";")) + '&db=' + db).then(response => {
-            if (!response.ok) {
-                throw new Error(response.status + " " + response.statusText);
-            }
-            return response.json();
-        });
-    }
     const stripPrefix = (id) => id.indexOf(":") !== -1 ? id.split(":").slice(1).join(":") : id;
     const keys = arrayUnique(ids.map(stripPrefix));
     if (keys.length === 0) {
@@ -55,7 +43,6 @@ const fetchLegend = (ids) => {
         return result;
     });
 };
-let db = urlparser.db;
 let hasBeenVisible = [];
 let hasBeenVisibleTmp = [];
 

@@ -15,10 +15,6 @@ const gc2Client = require('./gc2Client');
 const metaAdapter = require('./metaAdapter');
 const urlVars = urlparser.urlVars;
 
-/**
- * @type {string}
- */
-const db = urlparser.db;
 
 /**
  * The full meta data object
@@ -30,23 +26,11 @@ let metaData = {data: []};
  * Fetches meta data of schemata, layers and tags from the v4 API of GC2, in the shape the v1 API gave it
  * in (see metaAdapter.js). Rejects with a text when GC2 doesn't answer with meta data.
  *
- * A print is made by a browser on the server, which has the session of the user (the "session" parameter)
- * but not the token. There the meta data still comes through the proxy of Vidi, so layers that need a
- * login can be printed.
- *
  * @param {String} schemata Comma separated schemata, layers and tags
  *
  * @returns {Promise<Object>} {data: [...]}
  */
 const fetchMeta = (schemata) => {
-    if (typeof urlVars.session === "string") {
-        return fetch('/api/meta/' + db + '/' + schemata).then(response => response.json().then(data => {
-            if (!response.ok) {
-                throw data.message;
-            }
-            return data;
-        }));
-    }
     // The schemata the server adds to every request for meta data (addedSchemata in config)
     const added = window.gc2AddedSchemata ? "," + window.gc2AddedSchemata : "";
     return gc2Client.getMeta(schemata + added).then(metaAdapter.toV1).catch(error => {

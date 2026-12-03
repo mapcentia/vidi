@@ -58,6 +58,13 @@ and this project adheres to [CalVer](https://calver.org/).
     of GC2). `searchConfig.extraSearches` gives searches in other indices, e.g. place names, in the
     same format as in the module `danish`.
     The older module `danish` is unchanged and still searches through the v2 API.
+  - Eighth step: print. The browser on the server that makes a print is signed in with the token of the
+    user, so meta data, legends, SQL and map images in a print come from the v4 API of GC2, also when
+    nobody is signed in. The session is no longer put in the URL of the print page. The server must be
+    able to reach GC2 at the address browsers use (`gc2.publicHost` or `gc2.host`).
+  - Auto login is removed, as it doesn't work with tokens: it signed a user in on the server with a
+    password kept in a cookie. The options `autoLoginPossible`, `extensionConfig.session.autoLogin` and
+    `extensionConfig.session.autoLoginMaxAge` do nothing now.
 - Vector tile (MVT) and WebGL layers are drawn by MapLibre GL JS instead of the Leaflet plugins
   `Leaflet.VectorGrid` and `Leaflet.glify`, which are removed from the build. All MapLibre layers,
   including base layers of type `MVT`, are drawn in one shared MapLibre map with a single WebGL
@@ -202,6 +209,10 @@ and this project adheres to [CalVer](https://calver.org/).
   without the header, so the whole file was downloaded (and cached) instead of the requested byte range.
 
 ### Fixed
+- Layers, filters and other state of the modules were not kept, and a print never finished, in a browser
+  whose stored state had a list where the states of the modules are kept by name. A state gets that when a
+  state snapshot with no module states is applied, as GC2 gives an empty object back as an empty list.
+- A print from a browser where the order of the layers was never changed did not finish.
 - A layer that is switched to WebGL keeps the filters that were set while it was shown as another type.
   The store of the WebGL layer was made when the layer tree was built, with the filters of that moment.
 - The server no longer goes down when the host of the run-time config files (`configUrl`) can't be

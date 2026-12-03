@@ -8,26 +8,13 @@ let express = require('express');
 let router = express.Router();
 let request = require('request');
 let config = require('../../../config/config.js');
-let autoLogin = false; // Auto login is insecure and sets cookie with login creds. DO NOT USE
-let autoLoginMaxAge = null;
-
-if (config?.autoLoginPossible === true) {
-    if (config?.extensionConfig?.session) {
-        if (config?.extensionConfig?.session?.autoLogin) {
-            autoLogin = config.extensionConfig.session.autoLogin;
-        }
-        if (config?.extensionConfig?.session?.autoLoginMaxAge) {
-            autoLoginMaxAge = config.extensionConfig.session.autoLoginMaxAge;
-        }
-    }
-}
 
 /**
  *
  * @type {module.exports.print|{templates, scales}}
  */
 
-let start = function (dataToAuthorizeWith, req, response, status) {
+let start = function (dataToAuthorizeWith, req, response) {
 
     let options;
     if (dataToAuthorizeWith?.token) {
@@ -109,19 +96,6 @@ let start = function (dataToAuthorizeWith, req, response, status) {
             properties: data.properties
         };
 
-        if (autoLogin) {
-            resBody.password = dataToAuthorizeWith.password;
-            resBody.schema = dataToAuthorizeWith.schema;
-            response.cookie('autoconnect.gc2', JSON.stringify(resBody), {
-                maxAge: autoLoginMaxAge,
-                httpOnly: true
-            });
-        }
-
-        if (status) {
-            resBody.status = status;
-            resBody.status.authenticated = true;
-        }
         response.send(resBody);
     });
 };
@@ -145,34 +119,16 @@ router.get('/api/session/stop', function (req, response) {
 });
 
 router.get('/api/session/status', function (req, response) {
-    let autoLoginCookie = req.cookies['autoconnect.gc2'];
-    if (autoLogin && autoLoginCookie && !req.session.gc2SessionId) {
-        let creds = JSON.parse(autoLoginCookie);
-        let credsForGc2 = {
-            "user": creds.screen_name,
-            "password": creds.password,
-            "schema": creds.schema,
-            "database": creds.parentdb
+    response.status(200).send({
+        success: true,
+        status: {
+            authenticated: !!req?.session?.gc2SessionId,
+            screen_name: req?.session?.gc2UserName,
+            email: req?.session?.gc2Email,
+            subuser: req?.session?.subUser,
+            properties: req?.session?.properties
         }
-        start(credsForGc2, req, response,
-            {
-                screen_name: creds.screen_name,
-                email: creds.email,
-                subuser: creds.subUser
-            }
-        );
-    } else {
-        response.status(200).send({
-            success: true,
-            status: {
-                authenticated: !!req?.session?.gc2SessionId,
-                screen_name: req?.session?.gc2UserName,
-                email: req?.session?.gc2Email,
-                subuser: req?.session?.subUser,
-                properties: req?.session?.properties
-            }
-        });
-    }
+    });
 });
 
 /**

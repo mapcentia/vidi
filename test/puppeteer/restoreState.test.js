@@ -152,6 +152,24 @@ describe(`Restore state on start up`, () => {
         expect(page.errors).to.deep.equal([]);
     });
 
+    it(`restores active layers when the stored state has a list of modules`, async () => {
+        // A state that has been through GC2 (a snapshot that was applied) can have an empty list where
+        // the states of the modules are kept by name. What the modules store must not be lost then.
+        const page = await newPage(true);
+        await load(page);
+        await page.evaluate(async (key) => {
+            await localforage.setItem(key, JSON.stringify({map: {}, modules: [], mapView: {}}));
+        }, STATE_STORE_KEY);
+
+        await load(page);
+        await switchLayerOn(page);
+        expect((await getStoredState(page)).modules.layerTree.activeLayers).to.include(LAYER);
+
+        await load(page);
+        expect(getLayersInHash(page)).to.include(LAYER);
+        expect(page.errors).to.deep.equal([]);
+    });
+
     it(`restores the base layer when the URL has no anchor`, async () => {
         const page = await newPage(true);
         await load(page);

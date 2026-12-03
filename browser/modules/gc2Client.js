@@ -326,10 +326,8 @@ const _self = {
      * a file or as a stream. Normally the statement goes to the v4 API of GC2 through the SDK: with the token
      * of the signed in user, or else to the public route, where it's anonymous and can read the layers that are open for reading.
      *
-     * Some statements still go through the proxy of Vidi:
-     * - in a print, where the browser on the server has the session of the user and not the token
-     * - with "custom_data" (feature info on raster values) and "store" (results kept on the server),
-     *   which the v4 API has no counterpart to
+     * Statements with "custom_data" (feature info on raster values) and "store" (results kept on the
+     * server) still go through the proxy of Vidi, as the v4 API has no counterpart to them.
      *
      * @param {Object} params  As the proxy takes them: q, base64, srs, format, geoformat, lifetime,
      *                         client_encoding, key, custom_data, store
@@ -341,7 +339,7 @@ const _self = {
     fetchSql: (params, options = {}) => {
         const hasValue = (value) => value !== null && typeof value !== `undefined` && value !== `` && value !== `null`;
         const noCache = options.noCache === true;
-        if (typeof urlparser.urlVars.session === `string` || hasValue(params.custom_data) || hasValue(params.store)) {
+        if (hasValue(params.custom_data) || hasValue(params.store)) {
             return fetch(`/api/sql/${noCache ? `nocache/` : ``}${urlparser.db}`, {
                 method: `POST`,
                 headers: {'Content-Type': `application/json; charset=utf-8`},

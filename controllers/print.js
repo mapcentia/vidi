@@ -14,8 +14,54 @@ const shared = require('./gc2/shared');
 const PDFMerge = require('pdf-merge');
 const AdmZip = require('adm-zip');
 const config = require("../config/config.js");
+const TOKEN_COOKIE = require('./gc2/token').TOKEN_COOKIE;
 
 const timeout = config?.print?.timeout || 60000; // 60 seconds
+
+// The key the browser keeps the tokens for GC2 under (browser/modules/gc2Client.js)
+const TOKENS_KEY = 'gc2_tokens';
+// Seconds a token must have left to be handed to the browser that makes the print. The application treats
+// a token as expired two minutes before it is, and the print takes time too.
+const MIN_SECONDS_LEFT = 180;
+
+/**
+ * The token for GC2 of the user who asks for the print (the cookie of controllers/gc2/token.js), if it
+ * lasts long enough to make the print with
+ *
+ * @returns {String|null}
+ */
+const getToken = (req) => {
+    const token = req.cookies?.[TOKEN_COOKIE];
+    try {
+        const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString());
+        return typeof payload.exp === 'number' && payload.exp - Date.now() / 1000 > MIN_SECONDS_LEFT ? token : null;
+    } catch (e) {
+        return null;
+    }
+};
+
+/**
+ * Signs the browser that makes the print in as the user, before the page is opened: the token goes where
+ * the application keeps it and in the cookie the proxy of map images reads, and the session in its cookie.
+ * The print is then made as in the browser of the user, with the v4 API of GC2. Nothing is done when there
+ * is no token.
+ */
+const signIn = async (page, port, token, session) => {
+    if (!token) {
+        return;
+    }
+    const cookies = [{name: TOKEN_COOKIE, value: token, domain: '127.0.0.1', path: '/api', httpOnly: true}];
+    if (session) {
+        cookies.push({name: 'connect.gc2', value: encodeURIComponent(session), domain: '127.0.0.1', path: '/'});
+    }
+    await page.setCookie(...cookies);
+    await page.evaluateOnNewDocument((key, tokens) => {
+        try {
+            localStorage.setItem(key, tokens);
+        } catch (e) {
+        }
+    }, TOKENS_KEY, JSON.stringify({accessToken: token}));
+};
 
 
 /**
@@ -134,7 +180,11 @@ function print(key, q, req, response, outputPng = false, frame = 0, count, retur
 
         const margin = q.tmpl === "_conflictPrint" ? {left: '0.4cm', top: '1cm', right: '0.4cm', bottom: '1cm'} : 0;
         const port = process.env.PORT ? process.env.PORT : 3000;
-        let uri = '/app/' + q.db + '/' + q.schema + '/' + (q.queryString !== "" ? q.queryString : "?") + '&frame=' + frame + '&frameN=' + numberOfFrames + '&session=' + (typeof req.cookies["connect.gc2"] !== "undefined" ? encodeURIComponent(req.cookies["connect.gc2"]) : "") + '&tmpl=' + q.tmpl + '.tmpl&l=' + q.legend + '&h=' + q.header + '&px=' + q.px + '&py=' + q.py + '&td=' + q.dateTime + '&d=' + q.date + '&k=' + key + '&t=' + q.title + '&c=' + q.comment + q.anchor;
+        // With a token the browser is signed in before the page is opened (see signIn). Without one the
+        // print is made for nobody signed in.
+        const token = getToken(req);
+        const session = req.cookies?.["connect.gc2"];
+        let uri = '/app/' + q.db + '/' + q.schema + '/' + (q.queryString !== "" ? q.queryString : "?") + '&frame=' + frame + '&frameN=' + numberOfFrames + '&tmpl=' + q.tmpl + '.tmpl&l=' + q.legend + '&h=' + q.header + '&px=' + q.px + '&py=' + q.py + '&td=' + q.dateTime + '&d=' + q.date + '&k=' + key + '&t=' + q.title + '&c=' + q.comment + q.anchor;
         let url = "http://127.0.0.1:" + port + uri;
         console.log(`Printing ` + url);
 
@@ -208,6 +258,7 @@ function print(key, q, req, response, outputPng = false, frame = 0, count, retur
                                     }
                                 }
                             });
+                            await signIn(page, port, token, session);
                             await page.goto(url);
                         }).catch(() => {
                             console.log('Error while creating PDF');
@@ -351,7 +402,7 @@ function print(key, q, req, response, outputPng = false, frame = 0, count, retur
                                         }, delay);
                                     }
                                 });
-                                page.goto(url);
+                                return signIn(page, port, token, session).then(() => page.goto(url));
                             }).catch(error => {
                                 headless.destroy(browser);
                                 response.status(500);

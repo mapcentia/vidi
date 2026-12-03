@@ -25,12 +25,12 @@ this repo, so the dependency has to be changed to the released version before th
 |---|---|---|
 | Options of GC2 | `GET /api/v4/options` from the browser (`browser/modules/gc2Client.js`), put in the global variables the v1 script set | |
 | Map view of a schema | `GET /api/v4/map/database/{db}/schema/{schema}` (`browser/modules/setting.js`), with `extent_restrict` to lock the map | |
-| Meta data | `GET /api/v4/meta/database/{db}/{query}` without a token and `GET /api/v4/meta/{query}` with one, translated to the shape of v1 by `browser/modules/metaAdapter.js` | A print fetches meta data through `/api/meta`, as the browser on the server has the session and not the token. `conflictSearch` fetches it on the server |
+| Meta data | `GET /api/v4/meta/database/{db}/{query}` without a token and `GET /api/v4/meta/{query}` with one, translated to the shape of v1 by `browser/modules/metaAdapter.js` | `conflictSearch` fetches it on the server |
 | Sign in | The token of the code flow is kept (`public/openid.html`) and renewed (`gc2Client.js`), and the session extension ends the session when it can't be | The session on the server is still started with `/api/v2/session/token`, for the proxies. External OpenID providers are not moved |
 | Where GC2 is | `/api/gc2/host` on the Vidi server, from `gc2.publicHost` or `gc2.host` | |
-| SQL | `POST /api/v4/sql` with a token and `POST /api/v4/sql/database/{db}` without one, through `Sql.execRaw()` and `SqlNoToken.postSqlNoTokenRaw()` of the SDK (`gc2Client.fetchSql()`; a statement that must not be cached goes through `requestRaw()`, as the SDK can't put `nocache` in the URL), for vector layers, WebGL layers (NDJSON), feature info, downloads, the autocomplete of filters and "fit bounds to filter" | Statements with `custom_data` (feature info on raster values) or `store`, prints, `conflictSearch` on the server, and the Danish search, which calls another GC2 |
-| Legends | `GET /api/v4/legends/database/{db}/{layers}` with the SDK (`gc2Client.getLegend()`) | Prints |
-| Map images | `/api/v4/ows/schema/{schema}/database/{db}` and `/api/v4/mapcache/database/{db}/...` straight from the browser for layers that are open for reading, and for all layers drawn by MapLibre (vector tiles, and raster layers with `rasterLayersInMaplibre`), which get the token in a header (`gc2Client.getHeadersFor()`, `transformRequest` in `maplibreLayers.js`) | Layers that need a login and are drawn by Leaflet go through `/api/wms` and `/api/mapcache`. The proxy calls the v4 API with the token from a cookie (`controllers/gc2/token.js`), or the older API with the session in a print and with auto login. Base layers from another GC2 (TMS) are unchanged |
+| SQL | `POST /api/v4/sql` with a token and `POST /api/v4/sql/database/{db}` without one, through `Sql.execRaw()` and `SqlNoToken.postSqlNoTokenRaw()` of the SDK (`gc2Client.fetchSql()`; a statement that must not be cached goes through `requestRaw()`, as the SDK can't put `nocache` in the URL), for vector layers, WebGL layers (NDJSON), feature info, downloads, the autocomplete of filters and "fit bounds to filter" | Statements with `custom_data` (feature info on raster values) or `store`, `conflictSearch` on the server, and the Danish search, which calls another GC2 |
+| Legends | `GET /api/v4/legends/database/{db}/{layers}` with the SDK (`gc2Client.getLegend()`) | |
+| Map images | `/api/v4/ows/schema/{schema}/database/{db}` and `/api/v4/mapcache/database/{db}/...` straight from the browser for layers that are open for reading, and for all layers drawn by MapLibre (vector tiles, and raster layers with `rasterLayersInMaplibre`), which get the token in a header (`gc2Client.getHeadersFor()`, `transformRequest` in `maplibreLayers.js`) | Layers that need a login and are drawn by Leaflet go through `/api/wms` and `/api/mapcache`. The proxy calls the v4 API with the token from a cookie (`controllers/gc2/token.js`), or the older API with a session that was started without a token. Base layers from another GC2 (TMS) are unchanged |
 | Editor | `POST`, `PATCH` and `DELETE` on `/api/v4/schemas/{schema}/tables/{table}/features` with the token of a signed in user, through the SDK, and without one on the public route `/api/v4/features/database/{db}/schemas/{schema}/tables/{table}` (`gc2Client.features`, used by `browser/modules/api-bridge/index.js`) | Nothing. The proxy `/api/feature` is no longer used by Vidi |
 | State snapshots | Read by id on `/api/v4/keyvalue/database/{db}/{key}` without a token; the snapshots of a signed in user on `/api/v4/keyvalue` with the SDK (`gc2Client.keyvalue`, `browser/modules/stateSnapshots/store.js`) | Snapshots of browsers go through `/api/state-snapshots`, which uses v4 with a guest token. The v2 key-value store is used for databases without a default user and for old snapshots without an owner |
 | Configurations | `/api/v4/configurations/database/{db}[/{key}]` for the published ones and `/api/v4/configurations[/{key}]` with the token of the owner of the database, read by the proxy `/api/gc2/config` (`controllers/gc2/config.js`) | The proxy is kept on purpose: a configuration can point to other files with `$ref`, which are fetched and put in on the server |
@@ -253,6 +253,47 @@ What is known about the ways, none of them tried out:
   `vidi.example.dk` and `gc2.example.dk`) with `HttpOnly; Secure; SameSite=Lax`. Across sites it takes
   `SameSite=None`, which makes it a third party cookie. Not needed with the chosen way.
 
+## Print
+
+Done (2026-12-03), for the PDF and PNG of `/api/print`:
+
+- **The browser on the server is signed in as the user** before the page is opened
+  (`signIn()` in `controllers/print.js`). The server has the token of the user in the cookie of
+  `controllers/gc2/token.js`, which comes with the request for the print. It puts the access token where the
+  application keeps its tokens (`gc2_tokens` in localStorage) and in the cookie the proxy of map images
+  reads, and the session of the server in its cookie. The print is then made as in the browser of the user:
+  meta data, legends, SQL and map images come from the v4 API, with the token.
+- **The session is no longer in the URL** of the page, which is written to the log of the server and was
+  sent back to the browser in the answer.
+- **Nobody signed in:** the print is made with the v4 API without a token.
+- **The token must last the print.** The browser renews it before it asks for a print if it's about to
+  expire, and the server only uses a token with three minutes left. There is no refresh token on the server.
+- **A print never ends the session** (`IS_PRINT` in the session extension): the copy of the token can
+  expire in a long print, and the session is the one of the user.
+- **Auto login is removed** (decided 2026-12-03): it started a session on the server with a password kept
+  in a cookie, so there was no token, and it didn't work with the tokens. With it went the last use of the
+  proxies in a print (the session in the URL, `/api/meta`, `/api/legend` and `/api/sql` for prints). The
+  options `autoLoginPossible`, `extensionConfig.session.autoLogin` and `autoLoginMaxAge` do nothing now.
+- **The browser on the server must be able to reach GC2** at the address browsers are told
+  (`gc2.publicHost` or `gc2.host`), as it now calls GC2 itself.
+- **Fixed on the way:** a print from a browser where the order of the layers was never changed did not
+  finish, as the page waited for an order in the state.
+- **Fixed on the way too:** the stored state of a browser can have an empty list where the states of the
+  modules are kept by name (`modules: []`). It comes from a state snapshot with no module states: the
+  key-value store of GC2 gives an empty object back as an empty list (seen in snapshots written through
+  v2; not tried out for v4, and asked of the GC2 session). What the modules stored by name was then lost,
+  so layers and filters were not kept and a print never finished. Vidi now takes a list as no states
+  (`_getInternalState()` in `browser/modules/state.js`), a print gets the state of the modules that have
+  not stored theirs yet, and a print with no state of the layer tree is made at once.
+
+Tried out in a clean GC2 with a real login, with a layer that needs a login and one that doesn't: the PDF of
+the signed in user has both layers and their legends, the PDF of nobody signed in has the open one, and all
+calls to GC2 in both prints are to the v4 API (`options`, `configurations`, `meta`, `map`, `ows`, `legends`).
+PNG tried out for nobody signed in.
+
+Not moved: static PNG (`controllers/static.js`), which is made for nobody signed in and reads the snapshot
+through the proxy; and the prints of `conflictSearch`, which are not tried out.
+
 ## Search
 
 Started (2026-12-03), not done:
@@ -343,6 +384,8 @@ Open, to be decided:
   with many snapshots; a filter on a property of the value in GC2 would help.
 - **A migration in GC2** that sets the owner of the old snapshots from the user they name, so sub-users can
   change theirs in v4 and the proxy is not needed for them. It changes data in every database.
+  Decided 2026-12-03: it waits. Until it's done the old snapshots keep the v2 key-value store alive, which
+  must be kept in mind before v2 is switched off in GC2.
 
 ## Phases
 

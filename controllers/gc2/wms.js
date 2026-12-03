@@ -33,8 +33,8 @@ const getV4Url = (req) => {
  * asked for with a token in a header, so the browser asks Vidi, which knows who the user is.
  *
  * - With the token of the user in a cookie (see token.js) the image comes from the v4 API of GC2.
- * - With only a session on the server (a print, where the browser on the server has the session and not
- *   the token, and auto login) it comes from the older API with the session of GC2, as before.
+ * - With only a session on the server (one that was started without a token, by a call to
+ *   /api/session/start) it comes from the older API with the session of GC2, as before.
  * - With neither it comes from the v4 API without a token.
  */
 const proxifyRequest = async (req, response) => {

@@ -21,6 +21,7 @@ var cloud, setting, baseLayer, setBaseLayer, switchLayer, legend, print, draw, a
  */
 var urlparser = require('./urlparser');
 const layerTreeUtils = require("./layerTree/utils");
+const gc2Client = require("./gc2Client");
 
 /**
  * @type {string}
@@ -86,6 +87,11 @@ const _getInternalState = () => {
             let localState = {modules: {}};
             if (value) {
                 localState = JSON.parse(value);
+            }
+            // The states of the modules are kept by name. A state that has been through GC2 can have an
+            // empty list for them, and what is put in a list by name is lost when the state is stored.
+            if (!localState.modules || Array.isArray(localState.modules) || typeof localState.modules !== `object`) {
+                localState.modules = {};
             }
 
             if (LOG) console.log('State: ', localState);
@@ -352,7 +358,7 @@ module.exports = {
                             }, scriptCharset: "utf-8", success: function (response) {
                                 // Set base layer opacity
                                 backboneEvents.get().once(`layerTree:ready`, () => {
-                                    for (const [layerKey, value] of Object.entries(response.data.state.modules.baseLayer.baseOpacity)) {
+                                    for (const [layerKey, value] of Object.entries(response.data?.state?.modules?.baseLayer?.baseOpacity || {})) {
                                         layerTreeUtils.applyOpacityToLayer((parseFloat(value) / 100), layerKey, cloud, backboneEvents);
                                     }
                                 });
@@ -577,7 +583,8 @@ module.exports = {
 
                                 // Apply leyertree state
                                 if (`state` in response.data && response.data.state) {
-                                    if (`modules` in response.data.state && `layerTree` in response.data.state.modules && `order` in response.data.state.modules.layerTree) {
+                                    // The order of the layers is not in the state of a browser where it was never changed
+                                    if (`modules` in response.data.state && `layerTree` in response.data.state.modules && response.data.state.modules.layerTree) {
                                         if (response.data.state.modules.layerTree.activeLayers.length === 0) {
                                             console.log("No active layers in print");
                                         } else {
@@ -594,7 +601,12 @@ module.exports = {
                                                 });
                                             }, 0);
                                         });
+                                    } else {
+                                        // The print is made at once when there is no state of the layer tree
+                                        console.log("No active layers in print");
                                     }
+                                } else {
+                                    console.log("No active layers in print");
                                 }
 
                                 // If any added layers, then add them
@@ -669,10 +681,28 @@ module.exports = {
     /**
      * Returns current state
      *
+     * @param {Boolean} complete True to get the state of the modules that have not stored theirs yet too
+     *
      * @returns {Promise}
      */
-    getState: () => {
-        return _getInternalState();
+    getState: (complete = false) => {
+        return _getInternalState().then(localState => {
+            if (!complete) {
+                return localState;
+            }
+            // A module that has not stored its state yet is asked for it, so a print always has the state
+            // of the layer tree
+            for (let name in listened) {
+                if (name in localState.modules === false || !localState.modules[name]) {
+                    try {
+                        localState.modules[name] = listened[name].getState();
+                    } catch (e) {
+                        console.warn(`Could not get the state of ${name}`, e);
+                    }
+                }
+            }
+            return localState;
+        });
     },
 
     /**
@@ -826,15 +856,20 @@ module.exports = {
                     overallData.png = true;
                     overallData.image = false;
                 }
-                $.ajax({
-                    dataType: `json`,
-                    method: `POST`,
-                    url: `/api/print/`,
-                    contentType: `application/json`,
-                    data: JSON.stringify(overallData),
-                    scriptCharset: `utf-8`,
-                    success: resolve,
-                    error: reject
+                // The print is made with the token of the user, which the server has in a cookie. It's
+                // renewed first if it's about to expire, so it lasts the print.
+                gc2Client.getAccessToken().catch(() => {
+                }).then(() => {
+                    $.ajax({
+                        dataType: `json`,
+                        method: `POST`,
+                        url: `/api/print/`,
+                        contentType: `application/json`,
+                        data: JSON.stringify(overallData),
+                        scriptCharset: `utf-8`,
+                        success: resolve,
+                        error: reject
+                    });
                 });
             }).catch(error => {
                 console.error(error);

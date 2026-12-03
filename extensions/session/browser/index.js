@@ -21,20 +21,24 @@ let authWin;
 const config = require('../../../config/config.js');
 const gc2Client = require('../../../browser/modules/gc2Client');
 
-// Auto login starts the session on the server with a password, so there is no token in the browser
-const AUTO_LOGIN = !!config?.extensionConfig?.session?.autoLogin;
 
 // Seconds between checks of whether the session is still alive. 0 turns the check off
 const CHECK_INTERVAL = config?.extensionConfig?.session?.checkInterval ?? 60;
 const EXPIRED_MODAL_ID = `session-expired-modal`;
 let checkTimer = null;
+// A print is made by a browser on the server, which is signed in as the user with a copy of the token and
+// of the session. It must never end the session, which is the one of the user.
+const IS_PRINT = (() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.has(`px`) && params.has(`py`);
+})();
 
 /**
  * Starts checking if the session is still alive
  */
 const startSessionCheck = (parent) => {
     stopSessionCheck();
-    if (!(CHECK_INTERVAL > 0)) {
+    if (!(CHECK_INTERVAL > 0) || IS_PRINT) {
         return;
     }
     checkTimer = setInterval(() => {
@@ -47,9 +51,7 @@ const startSessionCheck = (parent) => {
         });
         // Renews the token for the v4 API of GC2 when it's about to expire. If it can't be renewed, the
         // listener set up in set() ends the session.
-        if (!AUTO_LOGIN) {
-            gc2Client.getAccessToken();
-        }
+        gc2Client.getAccessToken();
     }, CHECK_INTERVAL * 1000);
 };
 
@@ -89,6 +91,9 @@ const setSignedOut = (parent) => {
  * look signed in, but not see the layers that need a login.
  */
 const endSession = (parent) => {
+    if (IS_PRINT) {
+        return;
+    }
     fetch("/api/session/stop").catch(() => {
     }).then(() => {
         sessionExpired(parent);
@@ -143,7 +148,7 @@ module.exports = {
         anchor = o.anchor;
         // The token can't be renewed any more
         gc2Client.onExpired(() => {
-            if (!AUTO_LOGIN && sessionInstance && sessionInstance.authenticated()) {
+            if (sessionInstance && sessionInstance.authenticated()) {
                 endSession(parent);
             }
         });
@@ -259,7 +264,7 @@ module.exports = {
                     type: "GET",
                     success: function (data) {
                         // A session without a token that works can't be used: see endSession()
-                        if (data.status.authenticated && !AUTO_LOGIN && !gc2Client.hasUsableTokens()) {
+                        if (data.status.authenticated && !gc2Client.hasUsableTokens()) {
                             isStatusChecked = true;
                             me.setState({auth: true});
                             endSession(parent);
@@ -291,17 +296,6 @@ module.exports = {
                             properties = data.status.properties;
                             $(".gc2-session-btn-text").html(userName);
                             startSessionCheck(parent);
-                            // True if auto login happens. When reload meta
-                            if (data?.screen_name && data?.status?.authenticated) {
-                                // Wait for layer tree to be built before reloading
-                                (function poll() {
-                                    if (!layerTree.isBeingBuilt()) {
-                                        backboneEvents.get().trigger("refresh:meta");
-                                    } else {
-                                        setTimeout(() => poll(), 100)
-                                    }
-                                }())
-                            }
                         } else {
                             backboneEvents.get().trigger(`session:authChange`, false);
 

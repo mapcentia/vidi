@@ -589,7 +589,7 @@ module.exports = {
         return new Promise((resolve, reject) => {
             let data = _self.getPrintParams();
             data.customData = customData || null;
-            state.getState().then(applicationState => {
+            state.getState(true).then(applicationState => {
                 data.state = applicationState;
                 // Set layer active if provided
                 if (customData && typeof customData.layer === "string") {
