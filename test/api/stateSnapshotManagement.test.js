@@ -76,7 +76,7 @@ describe('State snapshot management API', () => {
             schema: "schema",
             anonymous: true,
             snapshot: {
-                modules: [],
+                modules: {},
                 map: {
                     x: 1,
                     y: 2,
@@ -188,7 +188,7 @@ describe('State snapshot management API', () => {
                         schema: `schema`,
                         anonymous: false,
                         snapshot: {
-                            modules: [],
+                            modules: {},
                             map: {
                                 x: 1,
                                 y: 2,
@@ -277,7 +277,7 @@ describe('State snapshot management API', () => {
                         database: `database`,
                         schema: `schema`,
                         snapshot: {
-                            modules: [],
+                            modules: {},
                             map: {
                                 x: 1,
                                 y: 2,
@@ -309,7 +309,7 @@ describe('State snapshot management API', () => {
                         database: `database`,
                         schema: `schema`,
                         snapshot: {
-                            modules: [],
+                            modules: {},
                             map: {
                                 x: 1,
                                 y: 2,
@@ -370,7 +370,7 @@ describe('State snapshot management API', () => {
                         anonymous: true,
                         title: `test`,
                         snapshot: {
-                            modules: [],
+                            modules: {},
                             map: {
                                 x: 1,
                                 y: 2,
@@ -398,7 +398,7 @@ describe('State snapshot management API', () => {
 
                 foundItem.title = `new test title`;
                 foundItem.snapshot = {
-                    modules: [],
+                    modules: {},
                     map: {
                         x: 1,
                         y: 2,
@@ -443,7 +443,7 @@ describe('State snapshot management API', () => {
             database: `database`,
             schema: `schema`,
             snapshot: {
-                modules: [],
+                modules: {},
                 map: {
                     x: 1,
                     y: 2,
@@ -479,7 +479,7 @@ describe('State snapshot management API', () => {
                 let failingCookie = request.cookie('vidi-state-tracker=1b0c07a6-2db0-49ad-860b-aa50c6488000');
                 foundItem.title = `new test title`;
                 foundItem.snapshot = {
-                    modules: [],
+                    modules: {},
                     map: {
                         x: 1,
                         y: 2,
@@ -522,7 +522,7 @@ describe('State snapshot management API', () => {
                         schema: `schema`,
                         anonymous: true,
                         snapshot: {
-                            modules: [],
+                            modules: {},
                             map: {
                                 x: 1,
                                 y: 2,
@@ -666,7 +666,7 @@ describe('State snapshot management API', () => {
                     config: `test.json`,
                     tmpl: `test.tmpl`
                 },
-                modules: [],
+                modules: {},
                 map: {
                     x: 1,
                     y: 2,

@@ -211,7 +211,7 @@ and this project adheres to [CalVer](https://calver.org/).
 ### Fixed
 - Layers, filters and other state of the modules were not kept, and a print never finished, in a browser
   whose stored state had a list where the states of the modules are kept by name. A state gets that when a
-  state snapshot with no module states is applied, as GC2 gives an empty object back as an empty list.
+  state snapshot that has such a list is applied.
 - A print from a browser where the order of the layers was never changed did not finish.
 - A layer that is switched to WebGL keeps the filters that were set while it was shown as another type.
   The store of the WebGL layer was made when the layer tree was built, with the filters of that moment.

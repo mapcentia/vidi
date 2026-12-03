@@ -279,9 +279,10 @@ Done (2026-12-03), for the PDF and PNG of `/api/print`:
 - **Fixed on the way:** a print from a browser where the order of the layers was never changed did not
   finish, as the page waited for an order in the state.
 - **Fixed on the way too:** the stored state of a browser can have an empty list where the states of the
-  modules are kept by name (`modules: []`). It comes from a state snapshot with no module states: the
-  key-value store of GC2 gives an empty object back as an empty list (seen in snapshots written through
-  v2; not tried out for v4, and asked of the GC2 session). What the modules stored by name was then lost,
+  modules are kept by name (`modules: []`). It comes from a state snapshot that has it. The ones seen were
+  written that way by the API tests of Vidi, which now write an object. The v4 key-value store of GC2 also
+  turned an empty object into an empty list, when writing and when reading, which is fixed in GC2 (branch
+  `fix/keyvalue-empty-object`, not merged). What the modules stored by name was then lost,
   so layers and filters were not kept and a print never finished. Vidi now takes a list as no states
   (`_getInternalState()` in `browser/modules/state.js`), a print gets the state of the modules that have
   not stored theirs yet, and a print with no state of the layer tree is made at once.
