@@ -35,6 +35,11 @@ and this project adheres to [CalVer](https://calver.org/).
     Leaflet still go through the proxies `/api/wms` and `/api/mapcache`, which now call the v4 API with
     the token: the browser hands it to Vidi (`/api/gc2/token`), which keeps it in a cookie only the
     server can read. Prints and auto login use the session, as before.
+  - Fourth step: the editor. Features are added, changed and deleted through the Feature API of v4 with
+    the SDK: `/api/v4/schemas/{schema}/tables/{table}/features` with the token of a signed in user, and
+    without one the public route `/api/v4/features/database/{db}/schemas/{schema}/tables/{table}`, where
+    GC2 lets everybody edit layers with the authentication "None" and refuses the others. The proxy
+    `/api/feature` is no longer used by Vidi. State snapshots are not moved yet.
 - Vector tile (MVT) and WebGL layers are drawn by MapLibre GL JS instead of the Leaflet plugins
   `Leaflet.VectorGrid` and `Leaflet.glify`, which are removed from the build. All MapLibre layers,
   including base layers of type `MVT`, are drawn in one shared MapLibre map with a single WebGL

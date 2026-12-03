@@ -9,6 +9,7 @@
 const Queue = require('./Queue');
 
 const state = require('./../state');
+const gc2Client = require('./../gc2Client');
 
 const { LOG, QUEUE_DEFAULT_PKEY } = require('./constants');
 
@@ -101,8 +102,6 @@ class APIBridge {
                 const schemaQualifiedName = queueItem.meta.f_table_schema + "." + queueItem.meta.f_table_name;
                 const pkey = (queueItem.meta && queueItem.meta.pkey ? queueItem.meta.pkey : QUEUE_DEFAULT_PKEY);
                 const queueItemType = queueItem.type;
-                const queueDb = queueItem.db;
-                const geomColumn = queueItem.meta.f_geometry_column;
                 const pkeyValue = queueItem.feature.features[0].properties[pkey];
 
                 if (LOG) {
@@ -110,51 +109,34 @@ class APIBridge {
                     console.log('APIBridge: offline mode is enforced:', singletoneInstance.offlineModeIsEnforcedForLayer(schemaQualifiedName));
                 }
 
-                const onSuccess = (response) => {
-                    if (LOG) console.log('APIBridge: request succeeded', JSON.stringify(response));
-
-                    if (queueItemType === Queue.ADD_REQUEST) {
-                        const featureIdRaw = response.message['wfs:InsertResults']['wfs:Feature']['ogc:FeatureId']['fid'].split(".");
-                        if (featureIdRaw.length !== 2) {
-                            throw new Error('Unable to detect the pushed feature id');
+                /**
+                 * Sends the request to the Feature API of v4 of GC2 (see gc2Client.js): with the token of a
+                 * signed in user, and else to the public route, where GC2 decides if the layer can be edited
+                 * without being signed in (the "alwaysActivate" option of the editor).
+                 *
+                 * @param {Function} request Makes the request and returns a promise
+                 */
+                const send = (request) => {
+                    request().then(() => {
+                        if (LOG) console.log('APIBridge: request succeeded');
+                        resolve();
+                    }).catch(error => {
+                        // An answer from GC2 means that the request was rejected and will be again. No answer
+                        // (no network) means that it can be tried later.
+                        const status = error ? error.status : undefined;
+                        if (typeof status === 'number') {
+                            const isAuthorizationError = status === 401 || status === 403;
+                            if (LOG) console.warn(`APIBridge: request was rejected by server, error: `, error.message);
+                            reject({
+                                rejectedByServer: true,
+                                serverErrorMessage: isAuthorizationError ? '' : (error.message || ''),
+                                serverErrorType: isAuthorizationError ? `AUTHORIZATION_ERROR` : `REGULAR_ERROR`
+                            });
+                        } else {
+                            if (LOG) console.warn('APIBridge: request failed');
+                            reject({rejectedByServer: false});
                         }
-                    }
-
-                    resolve();
-                };
-
-                const onError = (error) => {
-                    let itemWasReqectedByServer = false;
-                    let serverErrorMessage = '';
-                    let serverErrorType = `REGULAR_ERROR`;
-                    if (error.status === 500 && error.responseJSON) {
-                        if (error.responseJSON.message && error.responseJSON.message.success === false) {
-                            itemWasReqectedByServer = true;
-                            if (error.responseJSON.message.message['ows:Exception']) {
-                                serverErrorMessage = error.responseJSON.message.message['ows:Exception']['ows:ExceptionText'];
-                            } else if (error.responseJSON.message.code === 403) {
-                                serverErrorType = `AUTHORIZATION_ERROR`;
-                            } else if (typeof error.responseJSON.message.message === 'string') {
-                                serverErrorMessage = error.responseJSON.message.message;
-                            }
-                        }
-                    }
-
-                    if (itemWasReqectedByServer) {
-                        if (LOG) console.warn(`APIBridge: request was rejected by server, error: `, serverErrorMessage);
-                        reject({rejectedByServer: true, serverErrorMessage, serverErrorType});
-                    } else {
-                        if (LOG) console.warn('APIBridge: request failed');
-                        reject({rejectedByServer: false});
-                    }
-                };
-
-                const baseSettings = {
-                    dataType: 'json',
-                    contentType: 'application/json',
-                    scriptCharset: "utf-8",
-                    success: onSuccess,
-                    error: onError
+                    });
                 };
 
                 switch (queueItemType) {
@@ -177,12 +159,7 @@ class APIBridge {
                             ...queueItem.feature,
                             features: [{...srcFeature, properties: cleanedProps}]
                         };
-                        $.ajax({
-                            ...baseSettings,
-                            url: "/api/feature/" + queueDb + "/" + schemaQualifiedName + "." + geomColumn + "/4326",
-                            type: "POST",
-                            data: JSON.stringify(featureForPost)
-                        });
+                        send(() => gc2Client.features.add(schemaQualifiedName, featureForPost));
                         break;
                     }
                     case Queue.UPDATE_REQUEST: {
@@ -196,13 +173,8 @@ class APIBridge {
                             reject();
                             break;
                         }
-                        const dataString = JSON.stringify(queueItem.feature);
-                        $.ajax({
-                            ...baseSettings,
-                            url: "/api/feature/" + queueDb + "/" + schemaQualifiedName + "." + geomColumn + "/4326",
-                            type: "PUT",
-                            data: dataString
-                        });
+                        const featureForPatch = queueItem.feature;
+                        send(() => gc2Client.features.update(schemaQualifiedName, featureForPatch));
                         break;
                     }
                     case Queue.DELETE_REQUEST: {
@@ -216,11 +188,7 @@ class APIBridge {
                             reject();
                             break;
                         }
-                        $.ajax({
-                            ...baseSettings,
-                            url: "/api/feature/" + queueDb + "/" + schemaQualifiedName + "." + geomColumn + "/" + pkeyValue,
-                            type: "DELETE"
-                        });
+                        send(() => gc2Client.features.remove(schemaQualifiedName, pkeyValue));
                         break;
                     }
                 }

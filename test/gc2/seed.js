@@ -54,7 +54,8 @@ const quote = (string) => `'` + string.replace(/'/g, `''`) + `'`;
         await call(`POST`, `/api/v4/schemas/${layer.schema}/tables`, {
             name: layer.table,
             columns: [
-                {name: `gid`, type: `integer`, is_nullable: false},
+                // The key is generated when a feature is added without one, as the editor does
+                {name: `gid`, type: `integer`, is_nullable: false, identity_generation: `by default`},
                 {name: `navn`, type: `varchar`},
                 {name: `the_geom`, type: `geometry(${GEOMETRY_TYPES[layer.type]},${SRID})`}
             ],
@@ -64,6 +65,8 @@ const quote = (string) => `'` + string.replace(/'/g, `''`) + `'`;
         const rows = layer.features.map(feature =>
             `(${feature.gid}, ${quote(feature.navn)}, ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON(${quote(JSON.stringify(feature.geometry))}), 4326), ${SRID}))`);
         await call(`POST`, `/api/v4/sql`, {q: `INSERT INTO ${key} (gid, navn, the_geom) VALUES ${rows.join(`, `)}`}, [200]);
+        // The features above have keys of their own, so the generated ones start after them
+        await call(`POST`, `/api/v4/sql`, {q: `SELECT setval(pg_get_serial_sequence('${key}', 'gid'), 1000)`}, [200]);
 
         await call(`PATCH`, `/api/v4/meta`, {
             relations: {
@@ -71,7 +74,7 @@ const quote = (string) => `'` + string.replace(/'/g, `''`) + `'`;
                     title: layer.title,
                     group: layer.group,
                     sort_id: layer.sortId,
-                    properties: {vidi_layer_type: `t,v,w`, default_layer_type: `t`}
+                    properties: {vidi_layer_type: `t,v,w`, default_layer_type: `t`, vidi_layer_editable: true}
                 }
             }
         }, [200, 303]);

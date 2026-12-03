@@ -18,7 +18,7 @@
  * routes of the API are used, so anonymous use needs no token at all.
  */
 
-const {createCentiaClient, createCentiaAdminClient, ServerOptions, Legends, CodeFlow} = require('@mapcentia/gc2-sdk');
+const {createCentiaClient, createCentiaAdminClient, ServerOptions, Legends, Features, CodeFlow} = require('@mapcentia/gc2-sdk');
 const urlparser = require('./urlparser');
 
 // Where the SDK keeps the tokens and the options of the sign in
@@ -141,6 +141,17 @@ const getClient = (authenticated) => {
     }
     return anonymousClient;
 };
+
+/**
+ * "schema.table" as [schema, table]. The name of a table can have dots in it, the name of a schema can't.
+ */
+const splitLayerKey = (layerKey) => [layerKey.split(`.`)[0], layerKey.split(`.`).slice(1).join(`.`)];
+
+/**
+ * The route of the Feature API that takes no token, for a table or one of its features
+ */
+const getPublicFeaturePath = (schema, table, key) => `api/v4/features/database/${encodeURIComponent(urlparser.db)}/schemas/${encodeURIComponent(schema)}/tables/${encodeURIComponent(table)}` +
+    (typeof key !== `undefined` ? `/${encodeURIComponent(key)}` : ``);
 
 /**
  * A comma separated list of schemata, layers and tags as a list
@@ -390,6 +401,57 @@ const _self = {
             const client = token ? createCentiaClient({baseUrl: getHost(), auth: {getAccessToken: () => _self.getAccessToken()}}) : createCentiaClient({baseUrl: getHost()});
             return new Legends(client).getLegend(urlparser.db, layers);
         });
+    },
+
+    /**
+     * Adds, changes and deletes features of a layer through the Feature API of v4, which the editor uses.
+     *
+     * A signed in user is sent to the route that takes the token, through the SDK. Without a user the
+     * public route is called, where GC2 lets everybody write to layers with the authentication "None"
+     * and answers 403 for the others. The public route doesn't look at a token, so the two can't be mixed.
+     *
+     * The geometries are in EPSG:4326. A rejected promise has the HTTP status and the message of GC2.
+     */
+    features: {
+        /**
+         * @param {String} layerKey "schema.table"
+         * @param {Object} body     GeoJSON Feature or FeatureCollection without the primary key
+         *
+         * @returns {Promise}
+         */
+        add: (layerKey, body) => {
+            const [schema, table] = splitLayerKey(layerKey);
+            return _self.getAccessToken().then(token => token ?
+                new Features(getClient(true).http).postFeature(schema, table, body) :
+                getClient(false).http.request({path: getPublicFeaturePath(schema, table), method: `POST`, body, anonymous: true, expectedStatus: [201]}));
+        },
+
+        /**
+         * @param {String} layerKey "schema.table"
+         * @param {Object} body     GeoJSON Feature or FeatureCollection, with the primary key in the properties
+         *
+         * @returns {Promise}
+         */
+        update: (layerKey, body) => {
+            const [schema, table] = splitLayerKey(layerKey);
+            // GC2 answers with a redirect to the feature, which the browser follows
+            return _self.getAccessToken().then(token => token ?
+                new Features(getClient(true).http).patchFeature(schema, table, body) :
+                getClient(false).http.request({path: getPublicFeaturePath(schema, table), method: `PATCH`, body, anonymous: true, expectedStatus: [200, 303]}));
+        },
+
+        /**
+         * @param {String}        layerKey "schema.table"
+         * @param {String|Number} key      Value of the primary key
+         *
+         * @returns {Promise}
+         */
+        remove: (layerKey, key) => {
+            const [schema, table] = splitLayerKey(layerKey);
+            return _self.getAccessToken().then(token => token ?
+                new Features(getClient(true).http).deleteFeature(schema, table, key) :
+                getClient(false).http.request({path: getPublicFeaturePath(schema, table, key), method: `DELETE`, contentType: null, anonymous: true, expectedStatus: [204]}));
+        }
     },
 
     /**

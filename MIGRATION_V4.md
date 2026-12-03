@@ -31,12 +31,20 @@ this repo, so the dependency has to be changed to the released version before th
 | SQL | `POST /api/v4/sql` with a token and `POST /api/v4/sql/database/{db}` without one, through `requestRaw()` of the SDK (`gc2Client.fetchSql()`), for vector layers, WebGL layers (NDJSON), feature info, downloads, the autocomplete of filters and "fit bounds to filter" | Statements with `custom_data` (feature info on raster values) or `store`, prints, `conflictSearch` on the server, and the Danish search, which calls another GC2 |
 | Legends | `GET /api/v4/legends/database/{db}/{layers}` with the SDK (`gc2Client.getLegend()`) | Prints |
 | Map images | `/api/v4/ows/schema/{schema}/database/{db}` and `/api/v4/mapcache/database/{db}/...` straight from the browser for layers that are open for reading, and for all layers drawn by MapLibre (vector tiles, and raster layers with `rasterLayersInMaplibre`), which get the token in a header (`gc2Client.getHeadersFor()`, `transformRequest` in `maplibreLayers.js`) | Layers that need a login and are drawn by Leaflet go through `/api/wms` and `/api/mapcache`. The proxy calls the v4 API with the token from a cookie (`controllers/gc2/token.js`), or the older API with the session in a print and with auto login. Base layers from another GC2 (TMS) are unchanged |
+| Editor | `POST`, `PATCH` and `DELETE` on `/api/v4/schemas/{schema}/tables/{table}/features` with the token of a signed in user, through the SDK, and without one on the public route `/api/v4/features/database/{db}/schemas/{schema}/tables/{table}` (`gc2Client.features`, used by `browser/modules/api-bridge/index.js`) | Nothing. The proxy `/api/feature` is no longer used by Vidi |
 
-Everything else (key-value and snapshots, features, search, configurations) is unchanged and goes through the
-proxies.
+Everything else (key-value and snapshots, search, configurations) is unchanged and goes through the proxies.
 
 What was found on the way:
 
+- **The editor.** Adding, changing and deleting a feature was tried out in a clean GC2 through the forms of
+  the editor, both as a signed in user and without being signed in: `POST` 201, `PATCH` 303 and `DELETE` 204,
+  and the rows in the database followed. Without a token GC2 lets everybody write to layers with the
+  authentication "None" and answers 403 for the others (the public route is new in GC2, geocloud2 branch
+  `feat/features-public`, not committed). A refused edit shows up as "rejected by server" on the layer, as
+  before. The public route doesn't look at a token, so a signed in user must use the other route. Not tried
+  out: layers with workflow, which can't be written to without a token, and layers with versioning.
+  A table must generate its key for a feature to be added without one, as before.
 - **Map images are the same in v4.** WMS with and without filters, the grid for mouse over, vector tiles and
   cached WMS and tiles are byte for byte the same from `/api/v4/ows` and `/api/v4/mapcache` as from `/wms` and
   `/mapcache`, and they have `Access-Control-Allow-Origin: *`. That is needed: Vidi reads the pixels of an
@@ -237,6 +245,32 @@ What is known about the ways, none of them tried out:
 - **Cookie from GC2:** works when Vidi and GC2 are on the same site (the same registrable domain, like
   `vidi.example.dk` and `gc2.example.dk`) with `HttpOnly; Secure; SameSite=Lax`. Across sites it takes
   `SameSite=None`, which makes it a third party cookie. Not needed with the chosen way.
+
+## State snapshots: the model that is proposed
+
+Not decided and not built (2026-12-03). Worked out with the GC2 side:
+
+- **Today** the proxy `/api/state-snapshots` keeps snapshots in the v2 key-value store, which has no
+  authentication at all, and enforces who owns a snapshot itself: a browser (a uuid in the cookie
+  `vidi-state-tracker`) or a signed in user. Anybody can read a snapshot by its id, which shared links
+  (`?state=`), static PNG and prints rely on.
+- **What v4 lacks for it:** every request takes a token, so a shared link can't be read by an anonymous
+  visitor; the owner is always the user of the token, so a snapshot can't be owned by a browser; the list has
+  no filter; ownership can't be moved ("seize").
+- **Proposed:**
+  1. Snapshots of signed in users go straight to the key-value store of v4 with the token of the user (owner
+     is the user, `public` is true).
+  2. GC2 gets a public route for reading keys that are public, by key only
+     (`GET /api/v4/keyvalue/database/{database}/{key}`), and a prefix on the list with a token
+     (`?prefix=state_snapshot_`). Estimated by the GC2 side to half a day.
+  3. Anonymous snapshots, owned by a browser, stay in the proxy of Vidi. The proxy calls v4 as a trusted
+     server with a token of its own (a user set up in the config of Vidi) and enforces the ownership as today,
+     so Vidi no longer needs the v2 key-value store. The GC2 side advises against building on v2: it stays, but
+     is open to everybody.
+  4. "Seize": read the snapshot of the browser through the proxy, create it as the user's in v4, delete the
+     old one.
+- **Open:** keys written by the proxy are all owned by its own user, so what keeps browsers apart is only the
+  proxy, as today.
 
 ## Phases
 

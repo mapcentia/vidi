@@ -35,7 +35,7 @@ What it does not do:
 
 ### A real, clean GC2
 
-`npm run test:gc2` (`test/gc2/run.sh`) runs the API and puppeteer suites against a real GC2 instead of the fake one. It starts the throw-away test environment of geocloud2 (`docker/test` in that repo) with the web server on port 8098, creates the user `mydb` and the same layers as the fake GC2 has through GC2's API (`test/gc2/seed.js`), runs the tests with a Vidi that is pointed at it, and removes the containers. A run takes about six minutes.
+`npm run test:gc2` (`test/gc2/run.sh`) runs the API and puppeteer suites against a real GC2 instead of the fake one. It starts the throw-away test environment of geocloud2 (`docker/test` in that repo) with the web server on port 8098, creates the user `mydb` and the same layers as the fake GC2 has through GC2's API (`test/gc2/seed.js`); the layers can be edited, and their keys are generated, runs the tests with a Vidi that is pointed at it, and removes the containers. A run takes about six minutes.
 
 ```
 npm run test:gc2                                        # API and puppeteer suites
