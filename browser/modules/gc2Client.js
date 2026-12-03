@@ -18,7 +18,7 @@
  * routes of the API are used, so anonymous use needs no token at all.
  */
 
-const {createCentiaClient, createCentiaAdminClient, ServerOptions, Legends, Features, CodeFlow} = require('@mapcentia/gc2-sdk');
+const {createCentiaClient, createCentiaAdminClient, ServerOptions, Legends, Features, Keyvalue, CodeFlow} = require('@mapcentia/gc2-sdk');
 const urlparser = require('./urlparser');
 
 // Where the SDK keeps the tokens and the options of the sign in
@@ -180,6 +180,23 @@ const _self = {
     hasUsableTokens: () => {
         const tokens = getTokens();
         return !!(tokens.accessToken && !isExpired(tokens.accessToken)) || !!(tokens.refreshToken && !isExpired(tokens.refreshToken));
+    },
+
+    /**
+     * The name of the signed in user, as the token has it and GC2 knows the user by, or false when
+     * nobody is signed in. It's known as soon as there is a token, before the session is checked.
+     *
+     * @returns {String|Boolean}
+     */
+    getUserName: () => {
+        const tokens = getTokens();
+        try {
+            const token = tokens.accessToken || tokens.refreshToken;
+            const payload = JSON.parse(atob(token.split(`.`)[1].replace(/-/g, `+`).replace(/_/g, `/`)));
+            return typeof payload.uid === `string` && payload.uid !== `` ? payload.uid : false;
+        } catch (e) {
+            return false;
+        }
     },
 
     /**
@@ -452,6 +469,59 @@ const _self = {
                 new Features(getClient(true).http).deleteFeature(schema, table, key) :
                 getClient(false).http.request({path: getPublicFeaturePath(schema, table, key), method: `DELETE`, contentType: null, anonymous: true, expectedStatus: [204]}));
         }
+    },
+
+    /**
+     * The key-value store of v4, where the state snapshots of signed in users are kept. A key is owned by
+     * the user who made it, and only that user can change it. Keys that are public can be read by
+     * everybody, also without a token, when the key is known.
+     */
+    keyvalue: {
+        /**
+         * Reads a public key without a token
+         *
+         * @param {String} key
+         *
+         * @returns {Promise<Object>} {key, value, owner, public}
+         */
+        getPublic: (key) => getClient(false).http.request({
+            path: `api/v4/keyvalue/database/${encodeURIComponent(urlparser.db)}/${encodeURIComponent(key)}`,
+            method: `GET`,
+            anonymous: true
+        }),
+
+        /**
+         * The keys with a prefix that the signed in user can read: the user's own and the public ones
+         *
+         * @param {String} prefix
+         *
+         * @returns {Promise<Array>}
+         */
+        list: (prefix) => _self.getAccessToken().then(token => token ?
+            getClient(true).http.request({path: `api/v4/keyvalue`, method: `GET`, query: {prefix}}) : []),
+
+        /**
+         * @param {String} key
+         * @param {*}      value
+         *
+         * @returns {Promise}
+         */
+        create: (key, value) => new Keyvalue(getClient(true).http).postKeyvalue(key, {value, public: true}),
+
+        /**
+         * @param {String} key
+         * @param {*}      value
+         *
+         * @returns {Promise}
+         */
+        update: (key, value) => new Keyvalue(getClient(true).http).patchKeyvalue(key, {value}),
+
+        /**
+         * @param {String} key
+         *
+         * @returns {Promise}
+         */
+        remove: (key) => new Keyvalue(getClient(true).http).deleteKeyvalue(key)
     },
 
     /**

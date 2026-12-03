@@ -18,6 +18,7 @@ const utils = require('../../utils')
 
 const DEFAULT_API_URL = `/api/state-snapshots`;
 const urlparser = require('./../../urlparser');
+const store = require('./../store');
 const noTracking = urlparser.urlVars["notracking"] === "true";
 
 
@@ -151,13 +152,7 @@ class StateSnapshotsDashboard extends React.Component {
                 host: this.props.urlparser.hostname,
                 tags: []
             };
-            $.ajax({
-                url: this.state.apiUrl + '/' + vidiConfig.appDatabase,
-                method: 'POST',
-                contentType: 'text/plain; charset=utf-8',
-                dataType: 'text',
-                data: base64url.encode(JSON.stringify(data))
-            }).then((response) => {
+            store.create(data, anonymous).then((response) => {
                 _self.setState({loading: false});
                 _self.refreshSnapshotsList();
                 let obj = {"stateId": response.id, "data": data};
@@ -192,11 +187,11 @@ class StateSnapshotsDashboard extends React.Component {
     deleteSnapshot(id) {
         if (confirm(`${__(`Delete state snapshot`)}?`)) {
             let _self = this;
-            $.ajax({
-                url: `${this.state.apiUrl}/${vidiConfig.appDatabase}/${id}`,
-                method: 'DELETE',
-                dataType: 'json'
-            }).then(() => {
+            const item = this.state.browserOwnerSnapshots.concat(this.state.userOwnerSnapshots).find(item => item.id === id);
+            store.remove(item ? item : {id}).then(() => {
+                _self.refreshSnapshotsList();
+            }, error => {
+                console.error(error);
                 _self.refreshSnapshotsList();
             });
         }
@@ -219,13 +214,7 @@ class StateSnapshotsDashboard extends React.Component {
             data.tags = tags ? tags.filter((value, index, array) => array.indexOf(value) === index) : [];
             data.snapshot = state;
             data.snapshot.meta = _self.getSnapshotMeta();
-            $.ajax({
-                url: `${this.state.apiUrl}/${vidiConfig.appDatabase}/${data.id}`,
-                method: 'PUT',
-                contentType: 'text/plain; charset=utf-8',
-                dataType: 'text',
-                data: base64url.encode(JSON.stringify(data))
-            }).then(() => {
+            store.update(data).then(() => {
                 if (refresh) {
                     _self.refreshSnapshotsList();
                 }
@@ -233,6 +222,9 @@ class StateSnapshotsDashboard extends React.Component {
                     updatedItemId: false,
                     loading: false
                 });
+            }, error => {
+                console.error(error);
+                _self.setState({updatedItemId: false, loading: false});
             });
         });
     }
@@ -251,17 +243,14 @@ class StateSnapshotsDashboard extends React.Component {
         let _self = this;
         _self.setState({loading: true});
         data.tags = tags ? tags.filter((value, index, array) => array.indexOf(value) === index) : [];
-        $.ajax({
-            url: `${this.state.apiUrl}/${vidiConfig.appDatabase}/${data.id}`,
-            method: 'PATCH',
-            contentType: 'text/plain; charset=utf-8',
-            dataType: 'text',
-            data: base64url.encode(JSON.stringify({tags: data.tags}))
-        }).then(() => {
+        store.updateTags(data).then(() => {
             _self.setState({
                 updatedItemId: false,
                 loading: false
             });
+        }, error => {
+            console.error(error);
+            _self.setState({updatedItemId: false, loading: false});
         });
     }
 
@@ -282,12 +271,10 @@ class StateSnapshotsDashboard extends React.Component {
     seizeSnapshot(item) {
         let _self = this;
         if (confirm(`${__(`Add local state snapshot to user's ones`)}?`)) {
-            $.ajax({
-                url: `${this.state.apiUrl}/${vidiConfig.appDatabase}/${item.id}/seize`,
-                method: 'PUT',
-                dataType: 'json',
-                contentType: 'application/json; charset=utf-8'
-            }).then(() => {
+            store.seize(item).then(() => {
+                _self.refreshSnapshotsList();
+            }, error => {
+                console.error(error);
                 _self.refreshSnapshotsList();
             });
         }
@@ -299,18 +286,10 @@ class StateSnapshotsDashboard extends React.Component {
     seizeAllSnapshots() {
         if (confirm(`${__(`Add local state snapshots to user's ones`)}?`)) {
             let _self = this;
-            let promises = [];
-            this.state.browserOwnerSnapshots.map(item => {
-                promises.push($.ajax({
-                    url: `${this.state.apiUrl}/${vidiConfig.appDatabase}/${item.id}`,
-                    method: 'PUT',
-                    dataType: 'json',
-                    contentType: 'application/json; charset=utf-8',
-                    data: JSON.stringify({anonymous: false})
-                }));
-            });
-
-            Promise.all(promises).then(() => {
+            Promise.all(this.state.browserOwnerSnapshots.map(item => store.seize(item))).then(() => {
+                _self.refreshSnapshotsList();
+            }, error => {
+                console.error(error);
                 _self.refreshSnapshotsList();
             });
         }
@@ -322,30 +301,12 @@ class StateSnapshotsDashboard extends React.Component {
     refreshSnapshotsList() {
         let _self = this;
         this.setState({loading: true});
-        $.ajax({
-            url: this.state.apiUrl + '/' + vidiConfig.appDatabase + '?ownerOnly=true',
-            method: 'GET',
-            dataType: 'text'
-        }).then(data => {
+        store.list().then(({browserOwnerSnapshots, userOwnerSnapshots}) => {
             if (this.mounted) {
-                let browserOwnerSnapshots = [];
-                let userOwnerSnapshots = [];
-                data = JSON.parse(base64url.decode(data));
-                data.map(item => {
-                    if (item.browserId) {
-                        browserOwnerSnapshots.push(item);
-                    } else if (item.userId) {
-                        userOwnerSnapshots.push(item);
-                    } else {
-                        throw new Error(`Invalid state snapshot`);
-                    }
-                });
                 _self.setState({browserOwnerSnapshots, userOwnerSnapshots, loading: false});
             }
-        }, (jqXHR) => {
-            if (jqXHR.responseJSON && jqXHR.responseJSON.error && jqXHR.responseJSON.error === `INVALID_OR_EMPTY_EXTERNAL_API_REPLY`) {
-                console.error(`Seems like Vidi is unable to access key-value storage capabilities, please check if the GC2 supports it (state snapshots module will be disabled)`);
-            }
+        }, (error) => {
+            console.error(`Seems like Vidi is unable to access key-value storage capabilities, please check if the GC2 supports it (state snapshots module will be disabled)`, error);
         });
     }
 
@@ -506,12 +467,9 @@ class StateSnapshotsDashboard extends React.Component {
                 type="button"
                 className="btn btn-sm btn-success"
                 onClick={() => {
-                    fetch(
-                        `/api/state-snapshots/${vidiConfig.appDatabase}/${item.id}`
-                    ).then((response) => response.text())
-                        .then((data) => {
-                            this.applySnapshot(JSON.parse(base64url.decode(data)), true);
-                        });
+                    store.get(item.id).then((snapshot) => {
+                        this.applySnapshot(snapshot, true);
+                    });
 
                 }}
                 disabled={this.state.stateApplyingIsBlocked}

@@ -39,7 +39,12 @@ and this project adheres to [CalVer](https://calver.org/).
     the SDK: `/api/v4/schemas/{schema}/tables/{table}/features` with the token of a signed in user, and
     without one the public route `/api/v4/features/database/{db}/schemas/{schema}/tables/{table}`, where
     GC2 lets everybody edit layers with the authentication "None" and refuses the others. The proxy
-    `/api/feature` is no longer used by Vidi. State snapshots are not moved yet.
+    `/api/feature` is no longer used by Vidi.
+  - Fifth step: state snapshots. A snapshot is read by its id from the key-value store of v4 without a
+    token (`/api/v4/keyvalue/database/{db}/{key}`), which is what a shared link (`?state=`) does. The
+    snapshots of a signed in user are kept in the key-value store of v4 with the token of the user, who
+    owns them in GC2. The snapshots of a browser (nobody signed in), and the snapshots of users from before
+    this, still go through the proxy `/api/state-snapshots`.
 - Vector tile (MVT) and WebGL layers are drawn by MapLibre GL JS instead of the Leaflet plugins
   `Leaflet.VectorGrid` and `Leaflet.glify`, which are removed from the build. All MapLibre layers,
   including base layers of type `MVT`, are drawn in one shared MapLibre map with a single WebGL

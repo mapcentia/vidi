@@ -11,11 +11,10 @@ import StateSnapshotsDashboard from './components/StateSnapshotsDashboard';
 import {createRoot} from "react-dom/client";
 
 let anchor, state, urlparser, backboneEvents;
-const API_URL = `/api/state-snapshots`;
 const exId = `state-snapshots`;
 let customSetOfTitles = false;
 let extensions;
-import base64url from '../base64url.js';
+const store = require('./store');
 
 /**
  *
@@ -89,16 +88,6 @@ module.exports = {
         if (!id) {
             throw new Error(`Snapshot identifier was not provided`);
         }
-        return new Promise((resolve) => {
-            $.ajax({
-                url: `${API_URL}/${vidiConfig.appDatabase}/${id}`,
-                method: 'GET',
-                accept: 'text/plain; charset=utf-8',
-            }).then((data) => {
-                resolve(JSON.parse(base64url.decode(data)));
-            }).catch(error => {
-                resolve(false);
-            });
-        });
+        return store.get(id).catch(() => false);
     }
 };

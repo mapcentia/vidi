@@ -258,6 +258,13 @@ const create = () => {
             return send(200, LAYERS.filter(layer => asked.indexOf(getLayerKey(layer)) !== -1 || asked.indexOf(layer.schema) !== -1)
                 .map(layer => ({id: getLayerKey(layer), title: layer.title, classes: [{name: layer.table, expression: null, img: icon}]})));
         }
+        // A public key is read without a token. The keys of the fake are made through the v2 API and have
+        // no owner, which GC2 takes as public.
+        if (version === `v4` && resource === `keyvalue` && rest[0] === `database` && req.method === `GET` && rest[2]) {
+            const entry = keyValues.get(decodeURIComponent(rest[2]));
+            return entry ? send(200, {id: entry.id, key: entry.key, value: JSON.parse(entry.value), owner: null, public: true}) :
+                send(404, {success: false, message: `Key not found`, code: 404, errorCode: `KEY_NOT_FOUND`});
+        }
         if (version === `v4`) {
             return send(401, {success: false, message: `No token in header`, code: 401, errorCode: `MISSING_TOKEN`});
         }

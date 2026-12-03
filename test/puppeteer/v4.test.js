@@ -1,6 +1,6 @@
 /**
  * Tests of the parts of Vidi that are moved to the v4 API of GC2 (see MIGRATION_V4.md): the options of
- * GC2, meta data, the map view of a schema, SQL, legends and map images. The browser must fetch them from GC2 itself, and no longer
+ * GC2, meta data, the map view of a schema, SQL, legends, map images and the reading of state snapshots. The browser must fetch them from GC2 itself, and no longer
  * through the proxies of Vidi.
  *
  * Runs against a local Vidi (see test/helpers.js). Signing in is not covered here: it takes the sign in
@@ -151,5 +151,37 @@ describe(`The v4 API of GC2`, () => {
         // The map is zoomed to the extent, so its center is the middle of it
         expect(parseFloat(x)).to.be.closeTo((view.extent[0] + view.extent[2]) / 2, 0.05);
         expect(parseFloat(y)).to.be.closeTo((view.extent[1] + view.extent[3]) / 2, 0.05);
+    });
+
+    it(`reads a state snapshot of a shared link from GC2 and not through the proxy`, async () => {
+        // A snapshot of the browser is made through the proxy of Vidi, as nobody is signed in
+        const page = await openApp(`${APP_URL}#osm/13/9.9/57.05/`);
+        await page.waitForSelector(`.js-browser-owned input.form-control`, {timeout: 10000});
+        await page.evaluate(() => {
+            const input = document.querySelector(`.js-browser-owned input.form-control`);
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, `value`).set.call(input, `Shared`);
+            input.dispatchEvent(new Event(`input`, {bubbles: true}));
+        });
+        const created = page.waitForResponse(response => response.request().method() === `POST` &&
+            response.url().indexOf(`/api/state-snapshots/`) !== -1);
+        await page.evaluate(() => document.querySelector(`.js-browser-owned button.btn-primary`).click());
+        const {id} = await (await created).json();
+        expect(id).to.match(/^state_snapshot_/);
+
+        // Everybody can open the link
+        const context = await browser.createIncognitoBrowserContext();
+        const visitor = await context.newPage();
+        await visitor.emulate(helpers.EMULATED_SCREEN);
+        const requests = [];
+        visitor.on(`requestfinished`, request => {
+            if (request.url().indexOf(id) !== -1 && request.method() === `GET` && request.resourceType() !== `document`) {
+                requests.push({toVidi: new URL(request.url()).origin === new URL(helpers.PAGE_URL_BASE).origin,
+                    path: new URL(request.url()).pathname, status: request.response().status()});
+            }
+        });
+        await visitor.goto(`${APP_URL}?state=${id}`);
+        await visitor.waitForFunction(() => decodeURIComponent(window.location.hash).indexOf(`/13/9.9/57.05`) !== -1, {timeout: 30000});
+        expect(requests).to.deep.equal([{toVidi: false, path: `/api/v4/keyvalue/database/${helpers.DATABASE}/${id}`, status: 200}]);
+        await context.close();
     });
 });

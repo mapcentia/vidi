@@ -91,8 +91,15 @@ const openApp = async (url, options = {}) => {
             metaHold.then(() => request.continue());
         } else if (options.config && path.endsWith(`/api/config/${helpers.DATABASE}/${CONFIG_FILE}`)) {
             request.respond({status: 200, contentType: `application/json`, body: JSON.stringify(options.config)});
-        } else if (options.snapshot && path.endsWith(`/api/state-snapshots/${helpers.DATABASE}/${SNAPSHOT_ID}`)) {
-            request.respond({status: 200, contentType: `text/plain`, body: base64url(options.snapshot)});
+        } else if (options.snapshot && path.endsWith(`/api/v4/keyvalue/database/${helpers.DATABASE}/${SNAPSHOT_ID}`)) {
+            // A snapshot is read from the key-value store of GC2, which is another origin than Vidi
+            request.respond({
+                status: 200,
+                contentType: `application/json`,
+                // Also the answer to the preflight request of the browser
+                headers: {'Access-Control-Allow-Origin': `*`, 'Access-Control-Allow-Headers': `*`, 'Access-Control-Allow-Methods': `GET, OPTIONS`},
+                body: JSON.stringify({id: 1, key: SNAPSHOT_ID, value: options.snapshot, owner: null, public: true})
+            });
         } else {
             request.continue();
         }
