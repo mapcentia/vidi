@@ -40,8 +40,9 @@ class ConfigSwitcher extends React.Component {
         fetch(`/api/gc2/config/${vidiConfig?.appDatabase}`)
             .then(response => response.json())
             .then(data => {
-                if (`data` in data && Array.isArray(data.data)) {
-                    configurations = data.data;
+                // The configurations as the v4 API of GC2 gives them: {key, name, description, published, body}
+                if (Array.isArray(data)) {
+                    configurations = data;
                 }
                 this.setState({
                     loading: false,
@@ -93,7 +94,7 @@ class ConfigSwitcher extends React.Component {
         if (this.state.configurations && this.state.configurations.length > 0) {
             let configurationControlItems = [];
             this.state.configurations.map((item, index) => {
-                let parsedValue = JSON.parse(item.value);
+                let parsedValue = item;
                 if (parsedValue.name.startsWith('_')) {
                     return;
                 }

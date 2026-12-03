@@ -314,4 +314,13 @@ const getBaseLayerScript = (host) => [
     `window.gc2Al='en_US'`
 ].join(`;\n`) + `;\n`;
 
-module.exports = {DATABASE, USER, LAYERS, SETTINGS, MAP_VIEWS, OPTIONS, getMeta, getRelation, getBaseLayerScript};
+/**
+ * The configurations that are kept in GC2. The body is JSON as text, and only the published ones can be
+ * read without a token.
+ */
+const CONFIGURATIONS = [
+    {key: `configuration_test_1`, name: `Test`, description: `A published configuration`, published: true, body: JSON.stringify({brandName: `From GC2`, enabledExtensions: []})},
+    {key: `configuration_hidden_2`, name: `Hidden`, description: `Not published`, published: false, body: JSON.stringify({brandName: `Hidden`})}
+];
+
+module.exports = {CONFIGURATIONS, DATABASE, USER, LAYERS, SETTINGS, MAP_VIEWS, OPTIONS, getMeta, getRelation, getBaseLayerScript};

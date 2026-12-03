@@ -18,7 +18,7 @@
  * routes of the API are used, so anonymous use needs no token at all.
  */
 
-const {createCentiaClient, createCentiaAdminClient, ServerOptions, Legends, Features, Keyvalue, CodeFlow} = require('@mapcentia/gc2-sdk');
+const {createCentiaClient, createCentiaAdminClient, ServerOptions, Legends, Features, Keyvalue, Sql, SqlNoToken, CodeFlow} = require('@mapcentia/gc2-sdk');
 const urlparser = require('./urlparser');
 
 // Where the SDK keeps the tokens and the options of the sign in
@@ -146,12 +146,6 @@ const getClient = (authenticated) => {
  * "schema.table" as [schema, table]. The name of a table can have dots in it, the name of a schema can't.
  */
 const splitLayerKey = (layerKey) => [layerKey.split(`.`)[0], layerKey.split(`.`).slice(1).join(`.`)];
-
-/**
- * The route of the Feature API that takes no token, for a table or one of its features
- */
-const getPublicFeaturePath = (schema, table, key) => `api/v4/features/database/${encodeURIComponent(urlparser.db)}/schemas/${encodeURIComponent(schema)}/tables/${encodeURIComponent(table)}` +
-    (typeof key !== `undefined` ? `/${encodeURIComponent(key)}` : ``);
 
 /**
  * A comma separated list of schemata, layers and tags as a list
@@ -379,19 +373,21 @@ const _self = {
             body.geo_format = params.geoformat;
         }
         return _self.getAccessToken().then(token => {
-            const request = {
-                path: token ? `api/v4/sql` : `api/v4/sql/database/${encodeURIComponent(urlparser.db)}`,
-                method: `POST`,
-                body,
-                anonymous: !token,
-                signal: options.signal,
-                timeoutMs: options.timeoutMs
-            };
-            // The service worker tells by the URL that the answer is not for offline use
+const abort = {signal: options.signal, timeoutMs: options.timeoutMs};
+            // The service worker tells by the URL that the answer is not for offline use. The SDK has no
+            // way to put that in the URL, so this one request is made without its methods.
             if (noCache) {
-                request.query = {nocache: `1`};
+                return getClient(!!token).http.requestRaw({
+                    path: token ? `api/v4/sql` : `api/v4/sql/database/${encodeURIComponent(urlparser.db)}`,
+                    method: `POST`,
+                    body,
+                    anonymous: !token,
+                    query: {nocache: `1`},
+                    ...abort
+                });
             }
-            return getClient(!!token).http.requestRaw(request);
+            return token ? new Sql(getClient(true).http).execRaw(body, abort) :
+                new SqlNoToken(getClient(false).http).postSqlNoTokenRaw(urlparser.db, body, abort);
         });
     },
 
@@ -440,7 +436,7 @@ const _self = {
             const [schema, table] = splitLayerKey(layerKey);
             return _self.getAccessToken().then(token => token ?
                 new Features(getClient(true).http).postFeature(schema, table, body) :
-                getClient(false).http.request({path: getPublicFeaturePath(schema, table), method: `POST`, body, anonymous: true, expectedStatus: [201]}));
+                new Features(getClient(false).http).postFeaturePublic(urlparser.db, schema, table, body));
         },
 
         /**
@@ -454,7 +450,7 @@ const _self = {
             // GC2 answers with a redirect to the feature, which the browser follows
             return _self.getAccessToken().then(token => token ?
                 new Features(getClient(true).http).patchFeature(schema, table, body) :
-                getClient(false).http.request({path: getPublicFeaturePath(schema, table), method: `PATCH`, body, anonymous: true, expectedStatus: [200, 303]}));
+                new Features(getClient(false).http).patchFeaturePublic(urlparser.db, schema, table, body));
         },
 
         /**
@@ -467,7 +463,7 @@ const _self = {
             const [schema, table] = splitLayerKey(layerKey);
             return _self.getAccessToken().then(token => token ?
                 new Features(getClient(true).http).deleteFeature(schema, table, key) :
-                getClient(false).http.request({path: getPublicFeaturePath(schema, table, key), method: `DELETE`, contentType: null, anonymous: true, expectedStatus: [204]}));
+                new Features(getClient(false).http).deleteFeaturePublic(urlparser.db, schema, table, key));
         }
     },
 
@@ -484,11 +480,7 @@ const _self = {
          *
          * @returns {Promise<Object>} {key, value, owner, public}
          */
-        getPublic: (key) => getClient(false).http.request({
-            path: `api/v4/keyvalue/database/${encodeURIComponent(urlparser.db)}/${encodeURIComponent(key)}`,
-            method: `GET`,
-            anonymous: true
-        }),
+        getPublic: (key) => new Keyvalue(getClient(false).http).getKeyvaluePublic(urlparser.db, key),
 
         /**
          * The keys with a prefix that the signed in user can read: the user's own and the public ones
@@ -498,7 +490,7 @@ const _self = {
          * @returns {Promise<Array>}
          */
         list: (prefix) => _self.getAccessToken().then(token => token ?
-            getClient(true).http.request({path: `api/v4/keyvalue`, method: `GET`, query: {prefix}}) : []),
+            new Keyvalue(getClient(true).http).getKeyvalue({prefix}) : []),
 
         /**
          * @param {String} key

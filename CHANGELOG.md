@@ -48,6 +48,9 @@ and this project adheres to [CalVer](https://calver.org/).
     a default user in the database; without one, and for snapshots from before this, the proxy uses the v2
     API as before. The OAuth client the guest token is asked for with is `gc2.clientId` in the config
     (default `gc2-cli`).
+  - Sixth step: configurations. The proxy `/api/gc2/config` reads the configurations that are kept in GC2
+    from the v4 API (`/api/v4/configurations`): the published ones for everybody, and the others too for the
+    owner of the database, with the token of the signed in user. Links to configurations are unchanged.
 - Vector tile (MVT) and WebGL layers are drawn by MapLibre GL JS instead of the Leaflet plugins
   `Leaflet.VectorGrid` and `Leaflet.glify`, which are removed from the build. All MapLibre layers,
   including base layers of type `MVT`, are drawn in one shared MapLibre map with a single WebGL

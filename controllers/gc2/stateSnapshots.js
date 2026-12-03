@@ -10,11 +10,10 @@ let router = express.Router();
 const base64url = require('../../browser/modules/base64url.js');
 const { v1: uuidv1 } = require('uuid');
 const shared = require('./shared');
+const {createCentiaClient, GuestFlow, Keyvalue} = require('@mapcentia/gc2-sdk');
 
 if (!config.gc2.host) throw new Error(`Unable to get the GC2 host from config`);
 const V2_LOCATION = config.gc2.host + `/api/v2/keyvalue`;
-const V4_LOCATION = config.gc2.host + `/api/v4/keyvalue`;
-const GUEST_TOKEN_LOCATION = config.gc2.host + `/api/v4/oauth/guest`;
 // The OAuth client the guest token is asked for with. It must be a public client in GC2.
 const CLIENT_ID = config.gc2.clientId || `gc2-cli`;
 const PREFIX = `state_snapshot_`;
@@ -53,21 +52,12 @@ const getGuestToken = async (dataBase) => {
     }
     let token = false, lifeTime = NO_TOKEN_LIFE_TIME;
     try {
-        const r = await fetch(GUEST_TOKEN_LOCATION, {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({database: dataBase, client_id: CLIENT_ID})
-        });
-        if (r.ok) {
-            const data = await r.json();
-            token = data.access_token;
-            // Renewed a minute before it expires
-            lifeTime = Math.max((data.expires_in - 60) * 1000, 1000);
-        } else {
-            console.warn(`No guest token for ${dataBase} (${r.status}), so state snapshots of browsers are kept through the v2 API`);
-        }
+        const data = await new GuestFlow({host: config.gc2.host, clientId: CLIENT_ID, database: dataBase}).service.getGuestToken();
+        token = data.access_token;
+        // Renewed a minute before it expires
+        lifeTime = Math.max((data.expires_in - 60) * 1000, 1000);
     } catch (error) {
-        console.error(`Unable to get a guest token for ${dataBase}: ${error.message}`);
+        console.warn(`No guest token for ${dataBase} (${error.message}), so state snapshots of browsers are kept through the v2 API`);
     }
     guestTokens.set(dataBase, {token, expires: Date.now() + lifeTime});
     return token;
@@ -93,27 +83,31 @@ const toSnapshot = (value) => {
  * @returns {Promise<Object|Boolean>} {snapshot, owner} or false when there is none
  */
 const read = async (dataBase, key) => {
-    const r = await fetch(`${V4_LOCATION}/database/${encodeURIComponent(dataBase)}/${encodeURIComponent(key)}`);
-    if (!r.ok) {
-        return false;
+    let entry;
+    try {
+        entry = await getKeyvalue().getKeyvaluePublic(dataBase, key);
+    } catch (error) {
+        if (error.status === 404) {
+            return false;
+        }
+        throw error;
     }
-    const entry = await r.json();
     const snapshot = toSnapshot(entry.value);
     return snapshot ? {snapshot, owner: entry.owner || false} : false;
 };
+
+/**
+ * The key-value store of v4 through the SDK: with a token, or without for what everybody can read
+ */
+const getKeyvalue = (token) => new Keyvalue(createCentiaClient({
+    baseUrl: config.gc2.host,
+    auth: token ? {getAccessToken: async () => token} : undefined
+}));
 
 const v2Request = (method, dataBase, key, snapshot) => fetch(`${V2_LOCATION}/${dataBase}/${key}`, {
     method,
     body: snapshot ? base64url.encode(JSON.stringify(snapshot)) : undefined,
     headers: {'Content-Type': 'text/plain', 'Accept': 'text/plain'}
-});
-
-const v4Request = (method, token, key, body) => fetch(`${V4_LOCATION}/${encodeURIComponent(key)}`, {
-    method,
-    body: body ? JSON.stringify(body) : undefined,
-    headers: {'Content-Type': 'application/json', 'Authorization': `Bearer ${token}`},
-    // A change is answered with a redirect to the key
-    redirect: 'manual'
 });
 
 /**
@@ -125,8 +119,12 @@ const v4Request = (method, token, key, body) => fetch(`${V4_LOCATION}/${encodeUR
 const create = async (dataBase, key, snapshot) => {
     const token = snapshot.browserId ? await getGuestToken(dataBase) : false;
     if (token) {
-        const r = await v4Request('POST', token, key, {value: snapshot, public: true});
-        return r.status === 201 ? true : `KEY_VALUE_STORE_ANSWERED_${r.status}`;
+        try {
+            await getKeyvalue(token).postKeyvalue(key, {value: snapshot, public: true});
+            return true;
+        } catch (error) {
+            return `KEY_VALUE_STORE_ANSWERED_${error.status}`;
+        }
     }
     const r = await v2Request('POST', dataBase, key, snapshot);
     let parsedBody = false;
@@ -152,8 +150,8 @@ const write = async (dataBase, key, entry, snapshot) => {
     if (entry.owner) {
         const token = await getGuestToken(dataBase);
         if (!token) return false;
-        const r = await v4Request('PATCH', token, key, {value: snapshot});
-        return r.status === 303 || r.ok;
+        await getKeyvalue(token).patchKeyvalue(key, {value: snapshot});
+        return true;
     }
     return (await v2Request('PUT', dataBase, key, snapshot)).ok;
 };
@@ -162,7 +160,8 @@ const remove = async (dataBase, key, entry) => {
     if (entry.owner) {
         const token = await getGuestToken(dataBase);
         if (!token) return false;
-        return (await v4Request('DELETE', token, key)).status === 204;
+        await getKeyvalue(token).deleteKeyvalue(key);
+        return true;
     }
     return (await fetch(`${V2_LOCATION}/${dataBase}/${key}`, {method: 'DELETE'})).ok;
 };
@@ -175,11 +174,7 @@ const remove = async (dataBase, key, entry) => {
 const list = async (dataBase, browserId, userId) => {
     const token = await getGuestToken(dataBase);
     if (token) {
-        const r = await fetch(`${V4_LOCATION}?prefix=${PREFIX}`, {headers: {'Authorization': `Bearer ${token}`}});
-        if (!r.ok) {
-            return false;
-        }
-        return (await r.json()).map(entry => toSnapshot(entry.value)).filter(snapshot => snapshot);
+        return (await getKeyvalue(token).getKeyvalue({prefix: PREFIX})).map(entry => toSnapshot(entry.value)).filter(snapshot => snapshot);
     }
     const uri = `${V2_LOCATION}/${dataBase}?like=${PREFIX}%&filter='{userId}'='${userId}' or '{browserId}'='${browserId}'`;
     const r = await fetch(uri, {method: 'GET', headers: {'Accept': 'text/plain'}});

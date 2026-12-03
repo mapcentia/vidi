@@ -17,7 +17,7 @@
  */
 
 const http = require(`http`);
-const {DATABASE, USER, LAYERS, SETTINGS, MAP_VIEWS, OPTIONS, getMeta, getRelation, getBaseLayerScript} = require(`./fixtures`);
+const {CONFIGURATIONS, DATABASE, USER, LAYERS, SETTINGS, MAP_VIEWS, OPTIONS, getMeta, getRelation, getBaseLayerScript} = require(`./fixtures`);
 const {getImage} = require(`./png`);
 
 const base64urlEncode = (string) => Buffer.from(string).toString(`base64`)
@@ -310,6 +310,18 @@ const create = () => {
                 entry.updated = timestamp();
                 return sendRaw(303, `text/plain`, ``);
             }
+        }
+        // The published configurations are read without a token
+        if (version === `v4` && resource === `configurations` && rest[0] === `database` && req.method === `GET`) {
+            const key = decodeURIComponent(rest[2] || ``);
+            if (!key) {
+                return send(200, CONFIGURATIONS.filter(c => c.published));
+            }
+            const configuration = CONFIGURATIONS.find(c => c.published && (c.key === key || `${c.key}.json` === key));
+            if (!configuration) {
+                return send(404, {success: false, message: `Configuration not found`, code: 404, errorCode: `CONFIGURATION_NOT_FOUND`});
+            }
+            return key.endsWith(`.json`) ? sendRaw(200, `application/json`, configuration.body) : send(200, configuration);
         }
         if (version === `v4`) {
             return send(401, {success: false, message: `No token in header`, code: 401, errorCode: `MISSING_TOKEN`});

@@ -28,13 +28,14 @@ this repo, so the dependency has to be changed to the released version before th
 | Meta data | `GET /api/v4/meta/database/{db}/{query}` without a token and `GET /api/v4/meta/{query}` with one, translated to the shape of v1 by `browser/modules/metaAdapter.js` | A print fetches meta data through `/api/meta`, as the browser on the server has the session and not the token. `conflictSearch` fetches it on the server |
 | Sign in | The token of the code flow is kept (`public/openid.html`) and renewed (`gc2Client.js`), and the session extension ends the session when it can't be | The session on the server is still started with `/api/v2/session/token`, for the proxies. External OpenID providers are not moved |
 | Where GC2 is | `/api/gc2/host` on the Vidi server, from `gc2.publicHost` or `gc2.host` | |
-| SQL | `POST /api/v4/sql` with a token and `POST /api/v4/sql/database/{db}` without one, through `requestRaw()` of the SDK (`gc2Client.fetchSql()`), for vector layers, WebGL layers (NDJSON), feature info, downloads, the autocomplete of filters and "fit bounds to filter" | Statements with `custom_data` (feature info on raster values) or `store`, prints, `conflictSearch` on the server, and the Danish search, which calls another GC2 |
+| SQL | `POST /api/v4/sql` with a token and `POST /api/v4/sql/database/{db}` without one, through `Sql.execRaw()` and `SqlNoToken.postSqlNoTokenRaw()` of the SDK (`gc2Client.fetchSql()`; a statement that must not be cached goes through `requestRaw()`, as the SDK can't put `nocache` in the URL), for vector layers, WebGL layers (NDJSON), feature info, downloads, the autocomplete of filters and "fit bounds to filter" | Statements with `custom_data` (feature info on raster values) or `store`, prints, `conflictSearch` on the server, and the Danish search, which calls another GC2 |
 | Legends | `GET /api/v4/legends/database/{db}/{layers}` with the SDK (`gc2Client.getLegend()`) | Prints |
 | Map images | `/api/v4/ows/schema/{schema}/database/{db}` and `/api/v4/mapcache/database/{db}/...` straight from the browser for layers that are open for reading, and for all layers drawn by MapLibre (vector tiles, and raster layers with `rasterLayersInMaplibre`), which get the token in a header (`gc2Client.getHeadersFor()`, `transformRequest` in `maplibreLayers.js`) | Layers that need a login and are drawn by Leaflet go through `/api/wms` and `/api/mapcache`. The proxy calls the v4 API with the token from a cookie (`controllers/gc2/token.js`), or the older API with the session in a print and with auto login. Base layers from another GC2 (TMS) are unchanged |
 | Editor | `POST`, `PATCH` and `DELETE` on `/api/v4/schemas/{schema}/tables/{table}/features` with the token of a signed in user, through the SDK, and without one on the public route `/api/v4/features/database/{db}/schemas/{schema}/tables/{table}` (`gc2Client.features`, used by `browser/modules/api-bridge/index.js`) | Nothing. The proxy `/api/feature` is no longer used by Vidi |
 | State snapshots | Read by id on `/api/v4/keyvalue/database/{db}/{key}` without a token; the snapshots of a signed in user on `/api/v4/keyvalue` with the SDK (`gc2Client.keyvalue`, `browser/modules/stateSnapshots/store.js`) | Snapshots of browsers go through `/api/state-snapshots`, which uses v4 with a guest token. The v2 key-value store is used for databases without a default user and for old snapshots without an owner |
+| Configurations | `/api/v4/configurations/database/{db}[/{key}]` for the published ones and `/api/v4/configurations[/{key}]` with the token of the owner of the database, read by the proxy `/api/gc2/config` (`controllers/gc2/config.js`) | The proxy is kept on purpose: a configuration can point to other files with `$ref`, which are fetched and put in on the server |
 
-Everything else (search, configurations, the key-value proxy) is unchanged and goes through the proxies.
+Everything else (search, the key-value proxy) is unchanged and goes through the proxies.
 
 What was found on the way:
 
@@ -62,9 +63,13 @@ What was found on the way:
   when the database has a default user with privileges.
 - **SQL through the SDK.** The stores of Vidi stream NDJSON, abort requests and have timeouts, which
   `Sql.exec()` could not do. The SDK got `signal`, `timeoutMs` and raw answers for it (not committed in
-  gc2-js-sdk, version still 0.3.14). Vidi uses `requestRaw()` of the SDK's client, because the statements that
-  are not for offline use are marked in the URL (`?nocache=1`) for the service worker, which `execRaw()` can't
-  do.
+  gc2-js-sdk, version still 0.3.14). Vidi uses `Sql.execRaw()` and `SqlNoToken.postSqlNoTokenRaw()`. The
+  statements that are not for offline use are marked in the URL (`?nocache=1`) for the service worker, which
+  those methods can't do, so they alone go through `requestRaw()` of the SDK's client. It's the only call in
+  the browser that is not a method of the SDK.
+- **The SDK on the server.** The proxies of state snapshots and configurations use the SDK too (`Keyvalue`,
+  `Configurations` and the guest token of `GuestFlow`). What they still send to the v2 API, and the proxy of
+  map images, which passes the answer on as it is, are plain requests.
 - **The CSV of v4 had no geometry.** Fixed in GC2 (`geo_format` was not passed on; geocloud2 branch
   `fix/v4-sql-geo-format`, not committed), so downloads are moved too.
 - **`custom_data`.** The v2 API only uses it for feature info on raster values (a list of nine values, sent
@@ -246,6 +251,21 @@ What is known about the ways, none of them tried out:
 - **Cookie from GC2:** works when Vidi and GC2 are on the same site (the same registrable domain, like
   `vidi.example.dk` and `gc2.example.dk`) with `HttpOnly; Secure; SameSite=Lax`. Across sites it takes
   `SameSite=None`, which makes it a third party cookie. Not needed with the chosen way.
+
+## Configurations
+
+Done (2026-12-03). The proxy `/api/gc2/config` stays, but asks the v4 API and no longer needs the session:
+
+- The list and the body of a published configuration are read from the public route.
+- A configuration that is not published is read with the token of the signed in user (the cookie of
+  `controllers/gc2/token.js`), which GC2 takes from the owner of the database only. The v2 API gave it to
+  the user who made it; a sub-user now gets the published ones only.
+- The proxy resolves `$ref` in a configuration, which is why the browser doesn't ask GC2 itself: the files
+  pointed to would have to allow requests from other origins, and the library for it is 3 MB.
+- Links to configurations (`?config=/api/v2/configuration/{db}/{key}.json`) are unchanged; only the key in
+  them is used.
+
+Tried out in a clean GC2 as anonymous, owner and sub-user, with a `$ref` in the body, and in the browser.
 
 ## State snapshots
 
