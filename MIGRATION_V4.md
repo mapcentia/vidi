@@ -25,10 +25,10 @@ this repo, so the dependency has to be changed to the released version before th
 |---|---|---|
 | Options of GC2 | `GET /api/v4/options` from the browser (`browser/modules/gc2Client.js`), put in the global variables the v1 script set | |
 | Map view of a schema | `GET /api/v4/map/database/{db}/schema/{schema}` (`browser/modules/setting.js`), with `extent_restrict` to lock the map | |
-| Meta data | `GET /api/v4/meta/database/{db}/{query}` without a token and `GET /api/v4/meta/{query}` with one, translated to the shape of v1 by `browser/modules/metaAdapter.js` | `conflictSearch` fetches it on the server |
+| Meta data | `GET /api/v4/meta/database/{db}/{query}` without a token and `GET /api/v4/meta/{query}` with one, translated to the shape of v1 by `browser/modules/metaAdapter.js` | |
 | Sign in | The token of the code flow is kept (`public/openid.html`) and renewed (`gc2Client.js`), and the session extension ends the session when it can't be | The session on the server is still started with `/api/v2/session/token`, for the proxies. External OpenID providers are not moved |
 | Where GC2 is | `/api/gc2/host` on the Vidi server, from `gc2.publicHost` or `gc2.host` | |
-| SQL | `POST /api/v4/sql` with a token and `POST /api/v4/sql/database/{db}` without one, through `Sql.execRaw()` and `SqlNoToken.postSqlNoTokenRaw()` of the SDK (`gc2Client.fetchSql()`; a statement that must not be cached goes through `requestRaw()`, as the SDK can't put `nocache` in the URL), for vector layers, WebGL layers (NDJSON), feature info, downloads, the autocomplete of filters and "fit bounds to filter" | Statements with `custom_data` (feature info on raster values) or `store`, `conflictSearch` on the server, and the Danish search, which calls another GC2 |
+| SQL | `POST /api/v4/sql` with a token and `POST /api/v4/sql/database/{db}` without one, through `Sql.execRaw()` and `SqlNoToken.postSqlNoTokenRaw()` of the SDK (`gc2Client.fetchSql()`; a statement that must not be cached goes through `requestRaw()`, as the SDK can't put `nocache` in the URL), for vector layers, WebGL layers (NDJSON), feature info, downloads, the autocomplete of filters and "fit bounds to filter" | Statements with `custom_data` (feature info on raster values) or `store`, and the Danish search, which calls another GC2 |
 | Legends | `GET /api/v4/legends/database/{db}/{layers}` with the SDK (`gc2Client.getLegend()`) | |
 | Map images | `/api/v4/ows/schema/{schema}/database/{db}` and `/api/v4/mapcache/database/{db}/...` straight from the browser for layers that are open for reading, and for all layers drawn by MapLibre (vector tiles, and raster layers with `rasterLayersInMaplibre`), which get the token in a header (`gc2Client.getHeadersFor()`, `transformRequest` in `maplibreLayers.js`) | Layers that need a login and are drawn by Leaflet go through `/api/wms` and `/api/mapcache`. The proxy calls the v4 API with the token from a cookie (`controllers/gc2/token.js`), or the older API with a session that was started without a token. Base layers from another GC2 (TMS) are unchanged |
 | Editor | `POST`, `PATCH` and `DELETE` on `/api/v4/schemas/{schema}/tables/{table}/features` with the token of a signed in user, through the SDK, and without one on the public route `/api/v4/features/database/{db}/schemas/{schema}/tables/{table}` (`gc2Client.features`, used by `browser/modules/api-bridge/index.js`) | Nothing. The proxy `/api/feature` is no longer used by Vidi |
@@ -252,6 +252,75 @@ What is known about the ways, none of them tried out:
 - **Cookie from GC2:** works when Vidi and GC2 are on the same site (the same registrable domain, like
   `vidi.example.dk` and `gc2.example.dk`) with `HttpOnly; Secure; SameSite=Lax`. Across sites it takes
   `SameSite=None`, which makes it a third party cookie. Not needed with the chosen way.
+
+## Symbols
+
+Started (2026-12-04), in `extensions/symbols/server/index.js`. Decided by the owner: the server of Vidi
+is the only way in, and it writes with a service user through the Feature API.
+
+- **Why not the SQL API, and why not straight from the browser:** symbols are often stored by people who
+  are not signed in (public surveys), but not everybody is to read them or to write to the table through
+  the API of GC2. Before, the route built SQL by putting the values into the text, and `settings.symbols`
+  could be read by anybody through the SQL API (seen on localhost).
+- **A service user** for each database is set up in `extensionConfig.symbols.store.databases`
+  (`user`, `password`, and `table` when it's not the common one). Vidi gets a token for it with the
+  password grant of `POST /api/v4/oauth` and keeps it until it's about to expire. GC2 has no client
+  credentials grant, so it's a sub-user with a password. A guest token would not do: anybody can get one.
+- **Where symbols are stored** is `store.table`, `settings.symbols` when it's not set. The table must be
+  a layer with the columns of `settings.symbols` and `id` as primary key, "Read/write" as authentication,
+  editable, and write for the service user.
+- **"Insert or update":** the old statement was `INSERT ... ON CONFLICT (id) DO UPDATE`. The Feature API
+  has no such thing, so the route asks which of the symbols are in the table
+  (`GET .../features/{ids}`), updates those (`PATCH` with a collection) and inserts the others (`POST`
+  with a collection). If an insert fails because another request stored the symbol in the meantime, it's
+  sorted out once more. A deleted symbol is still marked (`deleted`), and the mark is removed if the
+  symbol is stored again.
+- **What is checked in Vidi:** the ids, the numbers and the position of each symbol, and at most 1000
+  symbols in a request. Who stores is taken from the token of the signed in user (the cookie of
+  `controllers/gc2/token.js`) and no longer from the session.
+- **A database without a service user** can't store symbols: the route answers 501.
+
+Tried out in a clean GC2 with a table in a schema of its own (`survey.symbols`): insert, update, delete,
+storing a deleted symbol again, a quote in the SVG and the JSON of `properties`; four requests at once
+with the same new symbol all succeed; nobody can read or insert through the SQL API or the public Feature
+route without a token (403).
+
+Open:
+
+- **`settings.symbols` can only be used through the Feature API in a GC2 that has the fix** of the
+  table model (branch `fix/settings-tables-in-table-model` of geocloud2, not merged). Before it every
+  table in `settings` was read with the key `_key_`, so symbols could be inserted but not found or updated
+  (`column "_key_" does not exist`, and the route answers 500). With an older GC2 the table has to be
+  outside `settings`. Reading by key from `settings.symbols` is tried out on localhost, which has the fix.
+- `settings` is a system schema that parts of GC2 leave out of their lists, so a table in a schema of the
+  user is where the other tools (privileges in the GUI, snapshots, search) are known to work.
+- Not tried out from the interface, and there is no test of it in the suite.
+
+## Conflict search
+
+Done (2026-12-04), in `extensions/conflictSearch/server/index.js`. The search is still made on the server,
+which builds a statement for each layer, reports the layers over socket.io as they are done and writes the
+report and the Excel file.
+
+- **Meta data** comes from `GET /api/v4/meta/{query}` with the token of the user and from
+  `GET /api/v4/meta/database/{db}/{query}` without one, through the SDK, and is translated to the shape of v1
+  by `browser/modules/metaAdapter.js`, which the server uses too.
+- **The statements** go to `POST /api/v4/sql` with the token and to `POST /api/v4/sql/database/{db}`
+  without one, one for each layer, as before. The session and the API key of v2 are no longer used.
+- **The token** is the one the browser has handed to Vidi (the cookie of `controllers/gc2/token.js`). The
+  browser renews it before a search if it's about to expire.
+- **The search area** is checked to be WKT before it's put into the statements.
+- **The rate limit of GC2** counts every statement for a token (120 a minute by default,
+  `apiV4.rateLimitPerMinute` in GC2). A search with a token through more layers than that is refused by
+  GC2 for the rest of the minute. A refused statement is sent again after 8 seconds, up to 8 times, so
+  the search is done, but slowly. The limit has to be raised in GC2 for databases with many layers.
+  Searches without a token are not limited. (The v4 API takes a list of statements in one call, but runs
+  them in one transaction, so one failing layer would fail them all.)
+
+Tried out: the same search through the older code and the new one on localhost (74 layers) gives the same
+hits, data and errors. In a clean GC2: without a token the open layers are searched, with a token the layer
+that needs a login too, and all calls are to the v4 API. Statements refused with 429 (made up by a proxy)
+are sent again. Not tried out in the browser: the search from the interface and its print.
 
 ## Print
 

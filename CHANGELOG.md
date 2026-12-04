@@ -62,6 +62,16 @@ and this project adheres to [CalVer](https://calver.org/).
     user, so meta data, legends, SQL and map images in a print come from the v4 API of GC2, also when
     nobody is signed in. The session is no longer put in the URL of the print page. The server must be
     able to reach GC2 at the address browsers use (`gc2.publicHost` or `gc2.host`).
+  - Ninth step: the conflict search. The server searches with the v4 API of GC2, with the token of the
+    signed in user or without one, and no longer with the session and the API key. GC2 limits the calls
+    a minute with a token (`apiV4.rateLimitPerMinute` in GC2, 120 by default), and each layer is one
+    call, so the limit must be raised for databases with many layers; else a search is done slowly.
+  - Tenth step: symbols. Symbols are stored through the Feature API of v4 by a service user that only
+    the server of Vidi knows, and no longer with SQL and the session. It's set up for each database in
+    `extensionConfig.symbols.store.databases` (`user`, `password` and optionally `table`), and the
+    table symbols are stored in can be chosen with `store.table` (`settings.symbols` by default). The
+    table must be a layer that is editable, with write for the service user. A database without a
+    service user can no longer store symbols.
   - Auto login is removed, as it doesn't work with tokens: it signed a user in on the server with a
     password kept in a cookie. The options `autoLoginPossible`, `extensionConfig.session.autoLogin` and
     `extensionConfig.session.autoLoginMaxAge` do nothing now.
