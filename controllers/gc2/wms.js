@@ -32,28 +32,15 @@ const getV4Url = (req) => {
  * Fetches map images from GC2 for the browser. It's used for layers that need a login: an image can't be
  * asked for with a token in a header, so the browser asks Vidi, which knows who the user is.
  *
- * - With the token of the user in a cookie (see token.js) the image comes from the v4 API of GC2.
- * - With only a session on the server (one that was started without a token, by a call to
- *   /api/session/start) it comes from the older API with the session of GC2, as before.
- * - With neither it comes from the v4 API without a token.
+ * The image comes from the v4 API of GC2: with the token of the user, which the browser has handed to Vidi
+ * in a cookie (see token.js), or without a token when there is none.
  */
 const proxifyRequest = async (req, response) => {
     const token = req.cookies?.[TOKEN_COOKIE];
     const headers = {};
-    let requestURL;
-    if (token || !req?.session?.gc2SessionId) {
-        requestURL = getV4Url(req);
-        if (token) {
-            headers.Authorization = "Bearer " + token;
-        }
-    } else {
-        requestURL = config.host + encodeURI(decodeURIComponent(req.url.substr(4)));
-
-        // Rewrite URL in case of subUser
-        if (req?.session?.subUser && !req.url.includes('/mapcache/')) {
-            requestURL = requestURL.replace(`/${req.session.parentDb}/`, `/${req.session.screenName}@${req.session.parentDb}/`);
-        }
-        headers.Cookie = "PHPSESSID=" + req.session.gc2SessionId + ";";
+    const requestURL = getV4Url(req);
+    if (token) {
+        headers.Authorization = "Bearer " + token;
     }
 
     let upstream;

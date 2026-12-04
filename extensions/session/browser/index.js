@@ -22,37 +22,46 @@ const config = require('../../../config/config.js');
 const gc2Client = require('../../../browser/modules/gc2Client');
 
 
-// Seconds between checks of whether the session is still alive. 0 turns the check off
+// Seconds between checks of whether the user is still signed in. 0 turns the check off
 const CHECK_INTERVAL = config?.extensionConfig?.session?.checkInterval ?? 60;
 const EXPIRED_MODAL_ID = `session-expired-modal`;
 let checkTimer = null;
-// A print is made by a browser on the server, which is signed in as the user with a copy of the token and
-// of the session. It must never end the session, which is the one of the user.
+// A user is signed in when there is a token for the v4 API of GC2 that works: Vidi has no session on the
+// server (see MIGRATION_V4.md). "starting" is while the token is looked at when the page is opened.
+let signedIn = false;
+let starting = false;
+// A print is made by a browser on the server, which is signed in as the user with a copy of the token.
+// It tells nobody that the token has expired.
 const IS_PRINT = (() => {
     const params = new URLSearchParams(window.location.search);
     return params.has(`px`) && params.has(`py`);
 })();
 
 /**
- * Starts checking if the session is still alive
+ * Checks that the user is still signed in, and renews the token when it's about to expire. The user is
+ * told when the token is gone: it can't be renewed any more (the listener set up in set() tells that too),
+ * or the user has signed out in another tab.
+ */
+const checkSignIn = (parent) => {
+    if (!signedIn) {
+        return;
+    }
+    gc2Client.getAccessToken().then(token => {
+        if (!token) {
+            signInExpired(parent);
+        }
+    });
+};
+
+/**
+ * Starts checking if the user is still signed in
  */
 const startSessionCheck = (parent) => {
     stopSessionCheck();
     if (!(CHECK_INTERVAL > 0) || IS_PRINT) {
         return;
     }
-    checkTimer = setInterval(() => {
-        fetch("/api/session/check").then(response => response.ok ? response.json() : null).then(data => {
-            // No answer or an error is not taken as a dead session
-            if (data && data.authenticated === false && checkTimer !== null) {
-                sessionExpired(parent);
-            }
-        }).catch(() => {
-        });
-        // Renews the token for the v4 API of GC2 when it's about to expire. If it can't be renewed, the
-        // listener set up in set() ends the session.
-        gc2Client.getAccessToken();
-    }, CHECK_INTERVAL * 1000);
+    checkTimer = setInterval(() => checkSignIn(parent), CHECK_INTERVAL * 1000);
 };
 
 const stopSessionCheck = () => {
@@ -63,9 +72,41 @@ const stopSessionCheck = () => {
 };
 
 /**
- * Sets the interface to the signed out state
+ * Sets the interface to the signed in state, with the user the token tells about
+ *
+ * @param {Object}  user    As gc2Client.getUser() gives it
+ * @param {Boolean} refresh If what is shown must be fetched again as the user
  */
-const setSignedOut = (parent) => {
+const setSignedIn = (parent, user, refresh) => {
+    signedIn = true;
+    userName = user.userName;
+    properties = user.properties;
+    backboneEvents.get().trigger(`session:authChange`, true);
+    if (sessionInstance) {
+        sessionInstance.setState({
+            sessionScreenName: user.userName,
+            statusText: `${__("Signed in as")} ${user.userName}${user.email ? ` (${user.email})` : ``}`,
+            alertClass: "success",
+            btnText: __("Sign out"),
+            auth: true
+        });
+    }
+    $(".gc2-session-lock").show();
+    $(".gc2-session-unlock").hide();
+    $(".gc2-session-btn-text").html(user.userName);
+    if (refresh) {
+        parent.update();
+    }
+    startSessionCheck(parent);
+};
+
+/**
+ * Sets the interface to the signed out state and removes the tokens
+ *
+ * @param {Boolean} refresh If what is shown must be fetched again as nobody
+ */
+const setSignedOut = (parent, refresh = true) => {
+    signedIn = false;
     stopSessionCheck();
     gc2Client.clearTokens();
     backboneEvents.get().trigger(`session:authChange`, false);
@@ -82,33 +123,24 @@ const setSignedOut = (parent) => {
     $(".gc2-session-btn-text").html(__("Sign in"))
     userName = null;
     properties = null;
-    parent.update();
+    if (refresh) {
+        parent.update();
+    }
 };
 
 /**
- * Ends the session on the server and tells the user. The session on the server (used by the proxies of
- * Vidi) and the token (used for the v4 API of GC2) must go together: with only one of them the user would
- * look signed in, but not see the layers that need a login.
+ * The token expired and could not be renewed, so the user is signed out without having asked for it:
+ * reset the interface and tell the user
  */
-const endSession = (parent) => {
-    if (IS_PRINT) {
+const signInExpired = (parent) => {
+    // Already handled: the check and the listener for a token that can't be renewed can both tell
+    if (IS_PRINT || (!signedIn && !starting)) {
         return;
     }
-    fetch("/api/session/stop").catch(() => {
-    }).then(() => {
-        sessionExpired(parent);
-    });
-};
-
-/**
- * The session died without the user signing out: reset the interface and tell the user
- */
-const sessionExpired = (parent) => {
-    // Already handled: the session on the server and the token can both tell that the user is signed out
-    if (checkTimer === null && userName === null && sessionInstance && !sessionInstance.authenticated()) {
-        return;
-    }
-    setSignedOut(parent);
+    // When the page is opened, everything is fetched without a token already
+    const refresh = !starting;
+    starting = false;
+    setSignedOut(parent, refresh);
     let el = document.getElementById(EXPIRED_MODAL_ID);
     if (!el) {
         document.body.insertAdjacentHTML('beforeend', `
@@ -146,31 +178,21 @@ module.exports = {
         backboneEvents = o.backboneEvents;
         layerTree = o.layerTree;
         anchor = o.anchor;
-        // The token can't be renewed any more
-        gc2Client.onExpired(() => {
-            if (sessionInstance && sessionInstance.authenticated()) {
-                endSession(parent);
+        // The token can't be renewed any more, or GC2 doesn't accept it
+        gc2Client.onExpired(() => signInExpired(parent));
+        // A tab that has been asleep is checked when it's shown again, and not at the next interval
+        document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState === `visible` && checkTimer !== null) {
+                checkSignIn(parent);
             }
         });
+        // The sign in page (public/openid.html) has got the tokens and put them where gc2Client reads them
         window.addEventListener("message", (event) => {
             if (event.data.type === 'gc2-auth-complete') {
-                const data = event.data.data;
-                backboneEvents.get().trigger(`session:authChange`, true);
-                if (sessionInstance) {
-                    sessionInstance.setState({
-                        statusText: `${__("Signed in as")} ${data.screen_name} (${data.email})`,
-                        alertClass: "success",
-                        btnText: __("Sign out"),
-                        auth: true
-                    });
+                const user = gc2Client.getUser();
+                if (user) {
+                    setSignedIn(parent, user, true);
                 }
-                $(".gc2-session-lock").show();
-                $(".gc2-session-unlock").hide();
-                $(".gc2-session-btn-text").html(data.screen_name)
-                userName = data.screen_name;
-                properties = data.properties;
-                parent.update();
-                startSessionCheck(parent);
                 if (authWin) {
                     authWin.close();
                 }
@@ -236,77 +258,48 @@ module.exports = {
                 if (!me.state.auth) {
                     authWin = utils.popupCenter("/openid.html", 600, 800, "Sign in");
                 } else {
-                    $.ajax({
-                        dataType: 'json',
-                        url: "/api/session/stop",
-                        type: "GET",
-                        success: function () {
-                            setSignedOut(parent);
-                            if (window?.gc2Options?.openIdConfig?.logoutUri) {
-                                authWin = utils.popupCenter(window.gc2Options.openIdConfig.logoutUri + '?client_id=', 600, 800, "Sign out");
-                            } else {
-                                authWin = utils.popupCenter(window.gc2Options.host + '/signout?redirect_uri=' + decodeURIComponent(window.location.origin + '/openid.html'), 600, 800, "Sign out");
-                            }
-                        },
-                        error: function (error) {
-                            console.error(error.responseJSON);
-                        }
-                    });
+                    // The tokens are removed, and with them the cookie the server has. GC2 is then asked
+                    // to sign the user out too.
+                    setSignedOut(parent);
+                    if (window?.gc2Options?.openIdConfig?.logoutUri) {
+                        authWin = utils.popupCenter(window.gc2Options.openIdConfig.logoutUri + '?client_id=', 600, 800, "Sign out");
+                    } else {
+                        authWin = utils.popupCenter(window.gc2Options.host + '/signout?redirect_uri=' + decodeURIComponent(window.location.origin + '/openid.html'), 600, 800, "Sign out");
+                    }
                 }
             }
 
             componentDidMount() {
-                let me = this;
-
-                $.ajax({
-                    dataType: 'json',
-                    url: "/api/session/status",
-                    type: "GET",
-                    success: function (data) {
-                        // A session without a token that works can't be used: see endSession()
-                        if (data.status.authenticated && !gc2Client.hasUsableTokens()) {
-                            isStatusChecked = true;
-                            me.setState({auth: true});
-                            endSession(parent);
-                            return;
-                        }
-                        // And a token without a session is left over from a session that has ended
-                        if (!data.status.authenticated && gc2Client.hasTokens()) {
-                            gc2Client.clearTokens();
-                            // Meta data may have been fetched with the token already. Fetch it again as
-                            // anonymous when the layer tree is built.
-                            (function poll() {
-                                if (!layerTree.isBeingBuilt()) {
-                                    backboneEvents.get().trigger("refresh:meta");
-                                } else {
-                                    setTimeout(() => poll(), 100)
-                                }
-                            }())
-                        }
-                        if (data.status.authenticated) {
-                            backboneEvents.get().trigger(`session:authChange`, true);
-                            me.setState({sessionScreenName: data.status.screen_name});
-                            me.setState({statusText: `${__("Signed in as")} ${data.status.screen_name} (${data.status.email})`});
-                            me.setState({alertClass: "success"});
-                            me.setState({btnText: __("Sign out")});
-                            me.setState({auth: true});
-                            $(".gc2-session-lock").show();
-                            $(".gc2-session-unlock").hide();
-                            userName = data.status.screen_name;
-                            properties = data.status.properties;
-                            $(".gc2-session-btn-text").html(userName);
-                            startSessionCheck(parent);
-                        } else {
-                            backboneEvents.get().trigger(`session:authChange`, false);
-
-                            $(".gc2-session-lock").hide();
-                            $(".gc2-session-unlock").show();
-                        }
-                        isStatusChecked = true;
-                    },
-                    error: function (error) {
-                        console.error(error.responseJSON);
+                const signedOut = () => {
+                    backboneEvents.get().trigger(`session:authChange`, false);
+                    $(".gc2-session-lock").hide();
+                    $(".gc2-session-unlock").show();
+                };
+                if (!gc2Client.hasTokens()) {
+                    signedOut();
+                    // The tokens were there, but turned out to be expired when meta data was fetched
+                    if (gc2Client.hasExpired()) {
+                        starting = true;
+                        signInExpired(parent);
                     }
+                    isStatusChecked = true;
+                    return;
+                }
+                // There are tokens from a sign in. The user is signed in if the access token works or can
+                // be renewed. If not, the user is told, as the page would else just open as for nobody.
+                starting = true;
+                gc2Client.getAccessToken().then(token => {
+                    const user = token ? gc2Client.getUser() : false;
+                    if (user) {
+                        starting = false;
+                        setSignedIn(parent, user, false);
+                    } else if (IS_PRINT) {
+                        starting = false;
+                        signedOut();
+                    } else {
+                        signInExpired(parent);
+                    }
+                    isStatusChecked = true;
                 });
             }
 
@@ -354,17 +347,7 @@ module.exports = {
     },
 
     isAuthenticatedPromise: function () {
-        return new Promise((resolve, reject) => {
-            fetch("/api/session/status").then(response => {
-                response.json().then(data => {
-                    if (data.status.authenticated) {
-                        resolve(true);
-                    } else {
-                        resolve(false);
-                    }
-                })
-            })
-        })
+        return gc2Client.getAccessToken().then(token => !!token);
     },
 
 

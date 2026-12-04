@@ -29,7 +29,40 @@ const DATABASE = process.env.VIDI_TEST_DATABASE || `mydb`;
 const PASSWORD = process.env.VIDI_TEST_PASSWORD || `hawk2000`;
 const PAGE_URL = `${BASE_URL}/app/${DATABASE}/public/#osm/13/39.2963/-6.8335/`;
 
+// The GC2 behind the Vidi under test, where the API tests sign in: the fake one test/setup.js starts, or
+// the one in VIDI_TEST_GC2_URL
+const GC2_URL = (process.env.VIDI_TEST_GC2_URL || `http://127.0.0.1:${parseInt(process.env.VIDI_TEST_GC2_PORT) || 3098}`).replace(/\/$/, ``);
+
+/**
+ * Signs in at GC2 as the owner of the test database, and returns the cookie a browser would send to Vidi
+ * for a signed in user: the token (see controllers/gc2/token.js). Vidi has no session to start.
+ *
+ * @returns {Promise<String>}
+ */
+const getAuthCookie = async () => `gc2.token=${(await getTokens()).accessToken}`;
+
+/**
+ * Signs in at GC2 as the owner of the test database, and returns the tokens as the application keeps
+ * them in the browser (localStorage "gc2_tokens")
+ *
+ * @returns {Promise<Object>} {accessToken, refreshToken}
+ */
+const getTokens = async () => {
+    const response = await fetch(`${GC2_URL}/api/v4/oauth`, {
+        method: `POST`,
+        headers: {'Content-Type': `application/json`},
+        body: JSON.stringify({grant_type: `password`, username: DATABASE, password: PASSWORD, database: DATABASE, client_id: `gc2-cli`})
+    });
+    if (!response.ok) {
+        throw new Error(`Could not sign in at GC2: ${response.status}`);
+    }
+    const data = await response.json();
+    return {accessToken: data.access_token, refreshToken: data.refresh_token};
+};
+
 module.exports = {
+    getAuthCookie,
+    getTokens,
     API_URL: `${BASE_URL}/api`,
     // Base instance URL
     PAGE_URL_BASE: `${BASE_URL}/`,

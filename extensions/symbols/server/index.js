@@ -165,8 +165,8 @@ router.post('/api/symbols/:db', async function (req, response) {
         return;
     }
 
-    let browserId = shared.getCurrentUserIdentifiers(req).browserId;
-    let userId = getUserName(req) || shared.getCurrentUserIdentifiers(req).userId;
+    let browserId = shared.getBrowserId(req);
+    let userId = getUserName(req);
     // Check for overrides of browser and user ids
     if (req.body.browserId) {
         browserId = req.body.browserId;

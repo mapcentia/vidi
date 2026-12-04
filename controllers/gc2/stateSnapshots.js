@@ -247,7 +247,7 @@ const generateToken = (stateSnapshot) => {
  * List available state snapshots
  */
 router.get('/api/state-snapshots/:dataBase', async (req, res) => {
-    let {browserId, userId} = shared.getCurrentUserIdentifiers(req);
+    let {browserId, userId} = await shared.getCurrentUserIdentifiers(req);
 
     let snapshots;
     try {
@@ -311,7 +311,7 @@ router.get('/api/state-snapshots/:dataBase/:id', async (req, res) => {
 router.post('/api/state-snapshots/:dataBase', async (req, res) => {
     req.body = JSON.parse(base64url.decode(req.body));
     if (`snapshot` in req.body) {
-        let {browserId, userId} = shared.getCurrentUserIdentifiers(req);
+        let {browserId, userId} = await shared.getCurrentUserIdentifiers(req);
         let save = false;
         let stateSnapshotCopy = JSON.parse(JSON.stringify(req.body));
         if ((req.body.anonymous === 'true' || req.body.anonymous === true) && browserId) {
@@ -365,7 +365,7 @@ const changeOwned = async (req, res, change) => {
         const entry = await read(req.params.dataBase, req.params.stateSnapshotKey);
         if (entry === false) {
             shared.throwError(res, 'INVALID_SNAPSHOT_ID');
-        } else if (!isOwner(entry.snapshot, shared.getCurrentUserIdentifiers(req))) {
+        } else if (!isOwner(entry.snapshot, await shared.getCurrentUserIdentifiers(req))) {
             shared.throwError(res, 'ACCESS_DENIED');
         } else {
             res.send({status: await change(entry) ? 'success' : 'error'});
@@ -379,7 +379,7 @@ const changeOwned = async (req, res, change) => {
  * Seize state snapshot
  */
 router.put('/api/state-snapshots/:dataBase/:stateSnapshotKey/seize', async (req, res) => {
-    let {browserId, userId} = shared.getCurrentUserIdentifiers(req);
+    let {browserId, userId} = await shared.getCurrentUserIdentifiers(req);
     if (userId && browserId) {
         try {
             const entry = await read(req.params.dataBase, req.params.stateSnapshotKey);

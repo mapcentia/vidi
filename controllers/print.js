@@ -43,19 +43,15 @@ const getToken = (req) => {
 
 /**
  * Signs the browser that makes the print in as the user, before the page is opened: the token goes where
- * the application keeps it and in the cookie the proxy of map images reads, and the session in its cookie.
+ * the application keeps it and in the cookie the proxy of map images reads.
  * The print is then made as in the browser of the user, with the v4 API of GC2. Nothing is done when there
  * is no token.
  */
-const signIn = async (page, port, token, session) => {
+const signIn = async (page, port, token) => {
     if (!token) {
         return;
     }
-    const cookies = [{name: TOKEN_COOKIE, value: token, domain: '127.0.0.1', path: '/api', httpOnly: true}];
-    if (session) {
-        cookies.push({name: 'connect.gc2', value: encodeURIComponent(session), domain: '127.0.0.1', path: '/'});
-    }
-    await page.setCookie(...cookies);
+    await page.setCookie({name: TOKEN_COOKIE, value: token, domain: '127.0.0.1', path: '/api', httpOnly: true});
     await page.evaluateOnNewDocument((key, tokens) => {
         try {
             localStorage.setItem(key, tokens);
@@ -190,7 +186,6 @@ function print(key, q, req, response, outputPng = false, frame = 0, count, retur
         // With a token the browser is signed in before the page is opened (see signIn). Without one the
         // print is made for nobody signed in.
         const token = getToken(req);
-        const session = req.cookies?.["connect.gc2"];
         let uri = '/app/' + q.db + '/' + q.schema + '/' + (q.queryString !== "" ? q.queryString : "?") + '&frame=' + frame + '&frameN=' + numberOfFrames + '&tmpl=' + q.tmpl + '.tmpl&l=' + q.legend + '&h=' + q.header + '&px=' + q.px + '&py=' + q.py + '&td=' + q.dateTime + '&d=' + q.date + '&k=' + key + '&t=' + q.title + '&c=' + q.comment + q.anchor;
         let url = "http://127.0.0.1:" + port + uri;
         console.log(`Printing ` + url);
@@ -265,7 +260,7 @@ function print(key, q, req, response, outputPng = false, frame = 0, count, retur
                                     }
                                 }
                             });
-                            await signIn(page, port, token, session);
+                            await signIn(page, port, token);
                             await page.goto(url);
                         }).catch(() => {
                             console.log('Error while creating PDF');
@@ -409,7 +404,7 @@ function print(key, q, req, response, outputPng = false, frame = 0, count, retur
                                         }, delay);
                                     }
                                 });
-                                return signIn(page, port, token, session).then(() => page.goto(url));
+                                return signIn(page, port, token).then(() => page.goto(url));
                             }).catch(error => {
                                 headless.destroy(browser);
                                 response.status(500);

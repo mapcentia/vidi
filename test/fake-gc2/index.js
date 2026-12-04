@@ -9,7 +9,7 @@
  *
  * What it covers: the options, meta data, map views, SQL, legends and map images of the v4 API, and of the older
  * API: meta data,
- * settings, base layers, legend, configurations, sessions, the key-value store
+ * settings, base layers, legend, configurations, tokens, the key-value store
  * (also used for state snapshots), SQL, search and the map images of layers. Calls it doesn't know are
  * answered with 404 and written to the console, so a missing one is easy to spot.
  *
@@ -46,7 +46,7 @@ const getLayerKey = (layer) => `${layer.schema}.${layer.table}`;
 const timestamp = () => new Date().toISOString().replace(`T`, ` `).replace(/\.\d+Z$/, `+00`);
 
 /**
- * Creates a fake GC2. Each one has its own key-value store and sessions.
+ * Creates a fake GC2. Each one has its own key-value store and tokens.
  *
  * @returns {http.Server}
  */
@@ -54,7 +54,8 @@ const create = () => {
     const keyValues = new Map();
     const GUEST_TOKEN = `fake-guest-token`;
     const GUEST_USER = `guest`;
-    const sessions = new Set();
+    const userTokens = new Set();
+    const refreshTokens = new Set();
     let nextId = 1;
 
     /**
@@ -260,6 +261,52 @@ const create = () => {
             return send(200, LAYERS.filter(layer => asked.indexOf(getLayerKey(layer)) !== -1 || asked.indexOf(layer.schema) !== -1)
                 .map(layer => ({id: getLayerKey(layer), title: layer.title, classes: [{name: layer.table, expression: null, img: icon}]})));
         }
+        // With the token of a signed in user: meta data and SQL as without one, as the user of the fake may
+        // see the same layers as everybody
+        if (version === `v4` && resource === `meta` && rest[0] !== `database` && req.method === `GET` &&
+            userTokens.has((req.headers.authorization || ``).replace(/^Bearer /, ``))) {
+            return send(200, getRelationsFor(decodeURIComponent(rest.join(`/`))));
+        }
+        if (version === `v4` && resource === `sql` && !rest[0] && req.method === `POST` &&
+            userTokens.has((req.headers.authorization || ``).replace(/^Bearer /, ``))) {
+            return handleSql(body, send, sendRaw, true);
+        }
+        // A user signs in with name and password and gets a token, which looks like the one of GC2 but is
+        // not signed
+        if (version === `v4` && resource === `oauth` && !rest[0] && req.method === `POST`) {
+            let credentials = {};
+            try {
+                credentials = JSON.parse(body);
+            } catch (e) {
+                credentials = Object.fromEntries(new URLSearchParams(body));
+            }
+            const part = (data) => base64urlEncode(JSON.stringify(data));
+            const issue = (type, lifetime) => {
+                const token = [part({alg: `none`, typ: `JWT`}), part({
+                    uid: USER.name, database: DATABASE, superUser: true, email: USER.email, properties: null,
+                    response_type: type, exp: Math.floor(Date.now() / 1000) + lifetime, jti: nextId++
+                }), `fake`].join(`.`);
+                (type === `refresh` ? refreshTokens : userTokens).add(token);
+                return token;
+            };
+            // An access token is renewed with a refresh token the fake has given out
+            if (credentials.grant_type === `refresh_token` && refreshTokens.has(credentials.refresh_token)) {
+                return send(200, {access_token: issue(`token`, 3600), token_type: `bearer`, expires_in: 3600, scope: ``});
+            }
+            if (credentials.grant_type !== `password` || credentials.username !== USER.name || credentials.password !== USER.password) {
+                return send(401, {success: false, message: `Could not authenticate the user. Check username and password`, code: 401});
+            }
+            return send(200, {access_token: issue(`token`, 3600), refresh_token: issue(`refresh`, 86400), token_type: `bearer`, expires_in: 3600, scope: ``});
+        }
+        // A user can read itself, which Vidi uses to check a token
+        if (version === `v4` && resource === `users` && req.method === `GET`) {
+            const token = (req.headers.authorization || ``).replace(/^Bearer /, ``);
+            if (!userTokens.has(token)) {
+                return send(401, {success: false, message: `Invalid token`, code: 401, errorCode: `INVALID_TOKEN`});
+            }
+            return rest[0] === USER.name ? send(200, {name: USER.name, email: USER.email, user_group: null, properties: null, default_user: false}) :
+                send(403, {success: false, message: `Forbidden`, code: 403});
+        }
         // A guest token is for the default user of the database, which the fake calls "guest"
         if (version === `v4` && resource === `oauth` && rest[0] === `guest` && req.method === `POST`) {
             return send(200, {access_token: GUEST_TOKEN, refresh_token: GUEST_TOKEN, token_type: `bearer`, expires_in: 3600, scope: ``});
@@ -273,16 +320,18 @@ const create = () => {
                 const entry = keyValues.get(decodeURIComponent(rest[2] || ``));
                 return req.method === `GET` && entry && (!entry.owner || entry.public) ? send(200, v4Entry(entry)) : notFound();
             }
-            // The other routes take a token, and the guest token is the only one the fake knows
-            if (req.headers.authorization !== `Bearer ${GUEST_TOKEN}`) {
+            // The other routes take a token: the one of a guest, or the one of a user who has signed in
+            const bearer = (req.headers.authorization || ``).replace(/^Bearer /, ``);
+            const tokenUser = bearer === GUEST_TOKEN ? GUEST_USER : (userTokens.has(bearer) ? USER.name : false);
+            if (!tokenUser) {
                 return send(401, {success: false, message: `No token in header`, code: 401, errorCode: `MISSING_TOKEN`});
             }
             const key = decodeURIComponent(rest[0] || ``);
             const entry = keyValues.get(key);
-            const isOwn = entry && entry.owner === GUEST_USER;
+            const isOwn = entry && entry.owner === tokenUser;
             if (req.method === `GET` && !key) {
                 const prefix = url.searchParams.get(`prefix`) || ``;
-                return send(200, [...keyValues.values()].filter(e => e.key.indexOf(prefix) === 0 && (!e.owner || e.public || e.owner === GUEST_USER)).map(v4Entry));
+                return send(200, [...keyValues.values()].filter(e => e.key.indexOf(prefix) === 0 && (!e.owner || e.public || e.owner === tokenUser)).map(v4Entry));
             }
             if (req.method === `GET`) {
                 return entry && (!entry.owner || entry.public || isOwn) ? send(200, v4Entry(entry)) : notFound();
@@ -292,7 +341,7 @@ const create = () => {
                     return send(409, {success: false, message: `Key exists`, code: 409, errorCode: `KEY_EXISTS`});
                 }
                 const data = JSON.parse(body);
-                keyValues.set(key, {id: nextId++, key, value: toJsonbText(data.value), created: timestamp(), updated: timestamp(), owner: GUEST_USER, public: data.public === true});
+                keyValues.set(key, {id: nextId++, key, value: toJsonbText(data.value), created: timestamp(), updated: timestamp(), owner: tokenUser, public: data.public === true});
                 return sendRaw(201, `text/plain`, ``);
             }
             if (req.method === `PATCH` || req.method === `DELETE`) {
@@ -328,36 +377,6 @@ const create = () => {
         }
         if (version === `v2` && resource === `configuration`) {
             return send(200, {data: [], success: true});
-        }
-        if (version === `v2` && resource === `session`) {
-            if (req.method === `POST` && rest[0] === `start`) {
-                let credentials = {};
-                try {
-                    credentials = JSON.parse(body);
-                } catch (e) {
-                }
-                if (credentials.user !== USER.name || credentials.password !== USER.password) {
-                    return send(401, {success: false, message: `Could not authenticate the user. Check username and password`, code: 401});
-                }
-                const sessionId = `fake-session-${nextId++}`;
-                sessions.add(sessionId);
-                return send(200, {
-                    success: true,
-                    message: `Session started`,
-                    data: {
-                        screen_name: USER.name,
-                        session_id: sessionId,
-                        email: USER.email,
-                        subuser: false,
-                        api_key: `fake-api-key`,
-                        parentdb: DATABASE,
-                        properties: null
-                    }
-                });
-            }
-            const sessionId = ((req.headers.cookie || ``).match(/PHPSESSID=([^;]+)/) || [])[1];
-            return send(200, sessions.has(sessionId) ? {data: {message: `Session is active`, session: true, screen_name: USER.name}} :
-                {data: {message: `Session not started`, session: false}});
         }
         if (version === `v2` && resource === `keyvalue`) {
             return handleKeyValue(req.method, rest[1], url, body, (status, data) => {

@@ -12,21 +12,8 @@ let createdKey = false;
 
 describe('Key-value proxy', () => {
     // Getting the authentication cookie
-    before(done => {
-        request({
-            url: `${helpers.API_URL}/session/start`,
-            method: 'POST',
-            json: true,
-            body: {
-                "database": "mydb",
-                "password": helpers.PASSWORD,
-                "schema": "public",
-                "user": "mydb"
-            }
-        }, (error, response) => {
-            AUTH_COOKIE = response.headers[`set-cookie`][0].split(`;`)[0];
-            done();
-        });
+    before(async () => {
+        AUTH_COOKIE = await helpers.getAuthCookie();
     });
 
     it('should create key-value pairs', (done) => {

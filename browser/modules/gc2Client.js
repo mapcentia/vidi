@@ -24,9 +24,9 @@ const urlparser = require('./urlparser');
 // Where the SDK keeps the tokens and the options of the sign in
 const TOKENS_KEY = `gc2_tokens`;
 const OPTIONS_KEY = `gc2_options`;
-// Seconds before a token expires that it's treated as expired. It's renewed by the check of the session,
-// which runs at intervals, so the time must be longer than the interval: the proxy of map images has the
-// token in a cookie and can't renew it.
+// Seconds before a token expires that it's treated as expired. It's renewed by the check of the sign in
+// (extensions/session), which runs at intervals, so the time must be longer than the interval: the proxy of
+// map images has the token in a cookie and can't renew it.
 const EXPIRY_SKEW = 120;
 
 let anonymousClient = null;
@@ -34,6 +34,7 @@ let authenticatedClient = null;
 let optionsPromise = null;
 let refreshPromise = null;
 let expiredListeners = [];
+let expired = false;
 
 const getHost = () => (window.gc2host || ``).replace(/\/+$/, ``);
 
@@ -90,6 +91,7 @@ const clearTokens = () => {
  * Tells the listeners that the token can't be renewed, so the user is no longer signed in at GC2
  */
 const signalExpired = () => {
+    expired = true;
     clearTokens();
     expiredListeners.forEach(listener => {
         try {
@@ -194,6 +196,33 @@ const _self = {
     },
 
     /**
+     * The signed in user as the token tells: {userName, email, database, superUser, properties}, or false
+     * when nobody is signed in. Vidi has no other knowledge of the user than the token.
+     *
+     * @returns {Object|Boolean}
+     */
+    getUser: () => {
+        const tokens = getTokens();
+        try {
+            const token = tokens.accessToken || tokens.refreshToken;
+            const payload = JSON.parse(atob(token.split(`.`)[1].replace(/-/g, `+`).replace(/_/g, `/`)));
+            if (typeof payload.uid !== `string` || payload.uid === ``) {
+                return false;
+            }
+            // The refresh token has no e-mail in it, so the access token is asked first, also when expired
+            return {
+                userName: payload.uid,
+                email: payload.email || null,
+                database: payload.database || null,
+                superUser: payload.superUser === true,
+                properties: payload.properties || null
+            };
+        } catch (e) {
+            return false;
+        }
+    },
+
+    /**
      * Returns a valid access token of the signed in user, renewed if needed, or undefined when there is no
      * user or the token can't be renewed any more.
      *
@@ -238,6 +267,14 @@ const _self = {
     },
 
     clearTokens,
+
+    /**
+     * Tells if the token has turned out to be expired since the page was opened. It can happen before
+     * anybody listens with onExpired(): meta data is fetched first.
+     *
+     * @returns {Boolean}
+     */
+    hasExpired: () => expired,
 
     /**
      * Registers a function that is called when the user turns out to be signed out at GC2, because the

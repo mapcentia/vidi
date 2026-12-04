@@ -26,7 +26,7 @@ this repo, so the dependency has to be changed to the released version before th
 | Options of GC2 | `GET /api/v4/options` from the browser (`browser/modules/gc2Client.js`), put in the global variables the v1 script set | |
 | Map view of a schema | `GET /api/v4/map/database/{db}/schema/{schema}` (`browser/modules/setting.js`), with `extent_restrict` to lock the map | |
 | Meta data | `GET /api/v4/meta/database/{db}/{query}` without a token and `GET /api/v4/meta/{query}` with one, translated to the shape of v1 by `browser/modules/metaAdapter.js` | |
-| Sign in | The token of the code flow is kept (`public/openid.html`) and renewed (`gc2Client.js`), and the session extension ends the session when it can't be | The session on the server is still started with `/api/v2/session/token`, for the proxies. External OpenID providers are not moved |
+| Sign in | The token of the code flow is kept (`public/openid.html`) and renewed (`gc2Client.js`). A user is signed in when there is a token that works; the session extension tells the user when it can't be renewed. No session is started on the server (see "Sign in without a session") | External OpenID providers are not moved |
 | Where GC2 is | `/api/gc2/host` on the Vidi server, from `gc2.publicHost` or `gc2.host` | |
 | SQL | `POST /api/v4/sql` with a token and `POST /api/v4/sql/database/{db}` without one, through `Sql.execRaw()` and `SqlNoToken.postSqlNoTokenRaw()` of the SDK (`gc2Client.fetchSql()`; a statement that must not be cached goes through `requestRaw()`, as the SDK can't put `nocache` in the URL), for vector layers, WebGL layers (NDJSON), feature info, downloads, the autocomplete of filters and "fit bounds to filter" | Statements with `custom_data` (feature info on raster values) or `store`, and the Danish search, which calls another GC2 |
 | Legends | `GET /api/v4/legends/database/{db}/{layers}` with the SDK (`gc2Client.getLegend()`) | |
@@ -330,15 +330,15 @@ Done (2026-12-03), for the PDF and PNG of `/api/print`:
   (`signIn()` in `controllers/print.js`). The server has the token of the user in the cookie of
   `controllers/gc2/token.js`, which comes with the request for the print. It puts the access token where the
   application keeps its tokens (`gc2_tokens` in localStorage) and in the cookie the proxy of map images
-  reads, and the session of the server in its cookie. The print is then made as in the browser of the user:
+  reads. The print is then made as in the browser of the user:
   meta data, legends, SQL and map images come from the v4 API, with the token.
 - **The session is no longer in the URL** of the page, which is written to the log of the server and was
   sent back to the browser in the answer.
 - **Nobody signed in:** the print is made with the v4 API without a token.
 - **The token must last the print.** The browser renews it before it asks for a print if it's about to
   expire, and the server only uses a token with three minutes left. There is no refresh token on the server.
-- **A print never ends the session** (`IS_PRINT` in the session extension): the copy of the token can
-  expire in a long print, and the session is the one of the user.
+- **A print tells nobody that the token has expired** (`IS_PRINT` in the session extension): the copy of
+  the token can expire in a long print.
 - **Auto login is removed** (decided 2026-12-03): it started a session on the server with a password kept
   in a cookie, so there was no token, and it didn't work with the tokens. With it went the last use of the
   proxies in a print (the session in the URL, `/api/meta`, `/api/legend` and `/api/sql` for prints). The
@@ -385,6 +385,51 @@ Done (2026-12-04). There was little to move:
   longer there is refused the same way.
 - **Not changed:** a static PNG is made with nobody signed in, also when the one who asks is signed in.
   The link to the image is made to be shared.
+
+## Sign in without a session
+
+Done (2026-12-04). Vidi no longer starts a session at GC2 (`/api/v2/session/*`) and has no session of its
+own for a signed in user:
+
+- **Signed in means a token that works.** The session extension (`extensions/session/browser`) shows the
+  user as signed in when `gc2Client` has an access token that is valid or can be renewed, and reads the
+  name, e-mail and properties of the user from the token (`gc2Client.getUser()`). The routes
+  `/api/session/start`, `stop`, `status` and `check` are gone; the server part of the extension is an empty
+  router, kept because configurations list it.
+- **The user is told when the sign in ends without the user asking** (required 2026-12-04), with the
+  message "You have been signed out". It happens when
+  - the token expires and can't be renewed (the check every `extensionConfig.session.checkInterval`
+    seconds, default 60, renews it in good time, so this is a refresh token that has expired or that GC2
+    refuses),
+  - GC2 answers 401 or 403 to a token that should be valid,
+  - the page is opened with tokens from an earlier visit that can't be renewed, also when that is found
+    out by the first request for meta data, before the extension is ready (`gc2Client.hasExpired()`),
+  - the user has signed out in another tab.
+  A tab that has been asleep checks when it's shown again. A print tells nobody.
+- **Sign out** removes the tokens and the cookie with the token, and opens the sign out page of GC2.
+- **The server knows the user by the token** the browser has handed to it in a cookie
+  (`getUser()` in `controllers/gc2/token.js`), where it needs to: the owner of the older state snapshots
+  (`shared.getCurrentUserIdentifiers()`, now a promise). What a token says can be written by anybody, so
+  the token is checked with GC2 the first time it's seen (`GET /api/v4/users/{uid}`, which every user may
+  ask about itself) and remembered in memory. Tried out in a clean GC2: the owner and a sub-user are
+  known, a token that is not from GC2 is not.
+- **The proxy of map images** (`controllers/gc2/wms.js`) only asks the v4 API, with the token or without.
+- **The tests sign in with a token** (`helpers.getAuthCookie()` and `getTokens()`), which the fake GC2
+  gives out, renews and accepts. `test/puppeteer/signIn.test.js` tests what the user is told.
+
+Attention points:
+
+- **Feature info on raster values in a layer that needs a login** no longer works for a signed in user:
+  it goes through the proxy `/api/sql` to `sqlwrapper` of v2 (`custom_data`), which took the API key from
+  the session, and can't take a token. It works for layers that are open. It needs a counterpart in v4.
+- **External OpenID providers:** the sign in page still lets the user pick a database and "superuser"
+  when the token names more than one, but the choice was used by `/api/v2/session/token`, which is no
+  longer called, so it does nothing. There is still no replacement in v4.
+- **`express-session` and Redis are still set up** in `index.js`, and the unused proxies still read
+  `req.session`, which is now never filled in. They go with the clean-up. An extension outside the core
+  that reads `req.session.gc2SessionId` (like `fkg_foto`) gets nothing from it any more.
+- **Nothing ends a token early.** A user who is removed in GC2 is signed in until the access token
+  expires, where the old check asked GC2 every minute if the session was alive.
 
 ## Search
 

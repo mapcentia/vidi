@@ -9,25 +9,27 @@ const throwError = (response, error, data) => {
 };
 
 /**
- * Return identifiers of the currently authenticated user
+ * The identifier of the browser, from the cookie that tracks it, or false
  *
- * @returns {Object}
+ * @returns {String|Boolean}
  */
-const getCurrentUserIdentifiers = (request) => {
-    let browserId = false;
-    if (TRACKER_COOKIE_NAME in request.cookies) {
-        browserId = request.cookies[TRACKER_COOKIE_NAME];
-    }
+const getBrowserId = (request) => {
+    return request.cookies && TRACKER_COOKIE_NAME in request.cookies ? request.cookies[TRACKER_COOKIE_NAME] : false;
+};
 
-    let userId = false;
-    if (request?.session?.gc2UserName) {
-        userId = request.session.gc2UserName;
-    }
-
-    return {browserId, userId};
+/**
+ * Return identifiers of the currently authenticated user: the browser by its cookie, and the signed in
+ * user by the token the browser has handed to Vidi, which is checked with GC2 (see token.js)
+ *
+ * @returns {Promise<Object>}
+ */
+const getCurrentUserIdentifiers = async (request) => {
+    const user = await require('./token').getUser(request);
+    return {browserId: getBrowserId(request), userId: user ? user.userName : false};
 };
 
 module.exports = {
     throwError,
+    getBrowserId,
     getCurrentUserIdentifiers
 }
