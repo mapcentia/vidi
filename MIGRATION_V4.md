@@ -17,9 +17,8 @@ The list of gaps was gone through again on 2026-12-02 against the local build of
 
 Done on the branch `feature/v4-migration` (2026-12-02):
 
-The SDK is the local build of version 0.3.14 (`"@mapcentia/gc2-sdk": "file:../gc2-js-sdk"` in `package.json`),
-which has `getOptions()`, `getMapPublic()` and `getMetaDataPublic()`. It takes a checkout of gc2-js-sdk next to
-this repo, so the dependency has to be changed to the released version before the branch is merged.
+The SDK is the released version (`"@mapcentia/gc2-sdk": "^0.3.16"` in `package.json`, since 2026-12-04;
+before that a local checkout).
 
 | Part | Now | Still on the proxies |
 |---|---|---|
@@ -36,7 +35,67 @@ this repo, so the dependency has to be changed to the released version before th
 | Configurations | `/api/v4/configurations/database/{db}[/{key}]` for the published ones and `/api/v4/configurations[/{key}]` with the token of the owner of the database, read by the proxy `/api/gc2/config` (`controllers/gc2/config.js`) | The proxy is kept on purpose: a configuration can point to other files with `$ref`, which are fetched and put in on the server |
 | Search | The new module `danishSearch` (`browser/modules/search/danishSearch.js`) with the component `@mapcentia/danish-search`, which can search on `POST /api/v4/search/database/{db}/schemas/{schema}/tables/{table}` without a token (`api: "v4"`) | The component searches through v2 unless told otherwise. The older module `danish` and its extra searches (`/api/elasticsearch`) are on v2 |
 
-Everything else (search, the key-value proxy) is unchanged and goes through the proxies.
+What is not moved yet is listed in "What is left" below.
+
+## What is left
+
+As of 2026-12-04. Vidi is not ready for production before the first group is done or decided.
+
+### In Vidi, still on the v1/v2 API
+
+| What | Where | Calls | What it takes |
+|---|---|---|---|
+| Feature info on raster values | `browser/modules/sqlQuery.js` (`custom_data`), proxy `/api/sql` | v2 `sqlwrapper`, always as nobody | A counterpart in v4. Until then it only works for layers that are open, not for a signed in user on layers that need a login |
+| Results kept on the server (`store`) | `gc2Client.fetchSql()`, proxy `/api/sql` | v2 `sql`, as nobody | Run the statement with the SDK on the server, with the token of the user |
+| The older search module `danish` | `browser/modules/search/danish.js`, proxies `/api/elasticsearch` and `/api/sql` | v2 `elasticsearch` | The new module `danishSearch` lacks ESR/SFE and the "advanced" results in the draw module. Then `danish` and the proxy can go |
+| Older state snapshots without an owner, and snapshots of browsers in a database without a default user | `controllers/gc2/stateSnapshots.js` | v2 `keyvalue` | Decided to wait: move the owner of the old ones into v4, and decide if a missing default user is an error |
+| Sign in with an external OpenID provider | `public/openid.html` (`/api/v2/session/nonce`, `/api/v2/database/search`) | v2 | No replacement in v4. The choice of database and "superuser" does nothing now |
+| Leftovers of v2 addresses | `browser/modules/geocloud.js`, `browser/modules/configSwitcher/components/ConfigSwitcher.js`, rules for `/api/feature` in the service worker | - | Clean-up |
+
+### Extensions outside the core
+
+They are not tracked in this repo, and nothing is changed in them. What breaks or stays on the older API:
+
+| Extension | What it does | State |
+|---|---|---|
+| `fkg_foto` | Its server (`/api/extension/fkgupload`, `/api/extensions/fkgupload/api/process/...`) passes uploads and edits on to `/controllers/upload/vector` and `/extensions/fkgupload/api/process` of GC2 with the PHP session of the user (`PHPSESSID` from `req.session.gc2SessionId`) | **Broken for signed in users:** there is no session, so the calls reach GC2 as nobody. It takes that the GC2 extension `fkgupload` and the upload take a token (or get v4 routes), and that the Vidi server sends the token of the user from the cookie (`TOKEN_COOKIE` of `controllers/gc2/token.js`), as the conflict search does |
+| `cowiplan_filter` | Its server calls `/api/v2/preparedstatement` and `/api/static` on port 3000 | On v2, works as before. Prepared statements are JSON-RPC methods in v4 |
+| `aau` | Its browser reads the table `survey` through the proxy `/api/sql/nocache` | On v2 as nobody, works as before. Can use `gc2Client.fetchSql()` |
+| `vidi-brevflet` | Its browser calls `https://dk.gc2.io/api/v2/sql/dk` directly | Not through Vidi. Depends on that GC2 keeping v2 |
+| `ckff`, `ejendom`, `otp` | No calls to the API of GC2 found | Nothing to do |
+
+An extension that reads `req.session` gets nothing from it, and `extensions.session.index` in the browser has
+no server behind it: `isAuthenticated()`, `getUserName()` and `getProperties()` tell what the token says.
+
+### Not tried out
+
+- Conflict search and symbols from the interface, the print of a conflict search, and symbols written to
+  `settings.symbols` with a sub-user.
+- Print against a real GC2 with several pages, PNG print as a signed in user, and the print of a snapshot
+  that has a print in it.
+- There are no tests in the suite for conflict search or symbols.
+
+### Outside Vidi, before the branch can be merged
+
+- **geocloud2**, not committed or merged, and Vidi depends on all of them: the public search route,
+  `fix/search-build-timeout`, `fix/keyvalue-empty-object`, `fix/settings-tables-in-table-model`, and the
+  earlier `feat/features-public`, `feat/sql-public-no-default-user` and `fix/v4-sql-geo-format`.
+- **gc2-js-sdk:** done. Version 0.3.16 is released and is the one in `package.json` (2026-12-04).
+- **danish-search:** the options `api`, `tables`, `extraSearches` and `size` are not committed.
+  `package.json` points at the local checkout (`file:../danish-search`).
+
+### Open decisions
+
+- The rate limit of GC2 (120 calls a minute for each token) is too low for a conflict search over many
+  layers, and for a map client in general.
+- Should a database without a default user be an error, so the fall back to v2 `keyvalue` can go?
+- Should `@mapcentia/danish-search` use v4 by default?
+- Should GC2 have a client credentials grant, so the service user of the symbols is not a password in the
+  configuration of Vidi?
+- Nothing ends a token early: a user who is removed in GC2 is signed in until the access token expires.
+- The `settings.symbols` of a database can be read by everybody through the SQL API if the table is open.
+- `config/config.js` of a deployment may still have `autoLoginPossible`, `autoLogin`, `redis` and
+  `sessionMaxAge`, which do nothing.
 
 What was found on the way:
 
@@ -63,8 +122,8 @@ What was found on the way:
   anonymous. Layers with the authentication "Write" can be read, "Read/write" and all writing give 403, also
   when the database has a default user with privileges.
 - **SQL through the SDK.** The stores of Vidi stream NDJSON, abort requests and have timeouts, which
-  `Sql.exec()` could not do. The SDK got `signal`, `timeoutMs` and raw answers for it (not committed in
-  gc2-js-sdk, version still 0.3.14). Vidi uses `Sql.execRaw()` and `SqlNoToken.postSqlNoTokenRaw()`. The
+  `Sql.exec()` could not do. The SDK got `signal`, `timeoutMs` and raw answers for it (released in
+  version 0.3.16). Vidi uses `Sql.execRaw()` and `SqlNoToken.postSqlNoTokenRaw()`. The
   statements that are not for offline use are marked in the URL (`?nocache=1`) for the service worker, which
   those methods can't do, so they alone go through `requestRaw()` of the SDK's client. It's the only call in
   the browser that is not a method of the SDK.
