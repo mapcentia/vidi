@@ -45,6 +45,7 @@ var serializeLayers;
  * @type {*|exports|module.exports}
  */
 var urlparser = require('./../../../browser/modules/urlparser');
+const gc2Client = require('./../../../browser/modules/gc2Client');
 
 /**
  * @type {string}
@@ -706,6 +707,11 @@ module.exports = module.exports = {
             }
             preProcessor({
                 // "projWktWithBuffer": projWktWithBuffer
+            }).then(function () {
+                // The search is made on the server with the token of the user, which the server has in a
+                // cookie. It's renewed first if it's about to expire.
+                return gc2Client.getAccessToken().catch(() => {
+                });
             }).then(function () {
                 xhr = $.ajax({
                     method: "POST",

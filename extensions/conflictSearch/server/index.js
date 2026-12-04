@@ -5,7 +5,6 @@
  */
 
 const express = require('express');
-const request = require("request");
 const router = express.Router();
 const fs = require('fs');
 const dayjs = require('dayjs');
@@ -13,10 +12,65 @@ const XLSX = require('xlsx');
 const config = require('../../../config/config.js');
 const {PromisePool} = require('@supercharge/promise-pool');
 const POOL_SIZE = config?.extensionConfig?.conflictSearch?.poolSize || 30;
-const utf8 = require('utf8');
+const {createCentiaAdminClient, Sql, SqlNoToken} = require('@mapcentia/gc2-sdk');
+const metaAdapter = require('../../../browser/modules/metaAdapter');
+const TOKEN_COOKIE = require('../../../controllers/gc2/token').TOKEN_COOKIE;
 // Set locale for date/time string
 dayjs.locale("da_DK");
-const base64url = require('../../../browser/modules/base64url');
+
+/*
+ * The search is made with the v4 API of GC2 (see MIGRATION_V4.md): with the token of the signed in user,
+ * which the browser has handed to Vidi (the cookie of controllers/gc2/token.js), or without a token for
+ * the layers that are open for reading. One statement is sent for each layer, so the layers are reported
+ * as they are done and an error in one layer doesn't stop the others.
+ */
+
+// GC2 limits the number of calls a minute with a token. A statement that is refused for that reason is sent
+// again after a while, this many times at the most.
+const RATE_LIMIT_RETRIES = 8;
+const RATE_LIMIT_WAIT = 8000;
+// A search area is WKT in EPSG:4326, which is put into the statements
+const WKT_PATTERN = /^[A-Za-z]+[A-Za-z0-9\s(),.+-]*$/;
+
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+/**
+ * A client for GC2: with the token of the user, or anonymous without one
+ */
+const getClient = (token) => createCentiaAdminClient({
+    baseUrl: config.gc2.host,
+    auth: token ? {getAccessToken: async () => token} : undefined
+});
+
+/**
+ * Meta data of schemata, layers and tags in the shape of the v1 API, which the search is written for
+ */
+const getMeta = async (client, token, db, query) => {
+    const list = query.split(',').map(part => part.trim()).filter(part => part !== '');
+    const meta = token ? await client.provisioning.metadata.getMetaData(list) :
+        await client.provisioning.metadata.getMetaDataPublic(db, list);
+    return metaAdapter.toV1(meta);
+};
+
+/**
+ * Runs a statement and gives the answer as GeoJSON. Rejects with an error that has the message of GC2.
+ */
+const runSql = async (client, token, db, q) => {
+    const body = {q, srs: 4326, output_format: 'geojson'};
+    for (let attempt = 0; ; attempt++) {
+        try {
+            const response = token ? await new Sql(client.http).execRaw(body) :
+                await new SqlNoToken(client.http).postSqlNoTokenRaw(db, body);
+            return await response.json();
+        } catch (e) {
+            if (e?.status === 429 && attempt < RATE_LIMIT_RETRIES) {
+                await sleep(RATE_LIMIT_WAIT);
+                continue;
+            }
+            throw e;
+        }
+    }
+};
 
 router.post('/api/extension/conflictSearch', function (req, response) {
     req.setTimeout(0); // no timeout
@@ -30,36 +84,25 @@ router.post('/api/extension/conflictSearch', function (req, response) {
         return v.toString(16);
     });
     let addedSchemata = typeof config.addedSchemata !== "undefined" ? "," + config.addedSchemata : "";
-    let url = config.gc2.host + "/api/v1/meta/" + db + "/" + utf8.encode(schema) + addedSchemata;
     let count = 0,
         metaDataFinal = {data: []}, metaDataKeys = [];
-    let options = {
-        uri: url,
-        encoding: 'utf8',
-        headers: {
-            Cookie: "PHPSESSID=" + req?.session?.gc2SessionId + ";" // GC2's Meta API is session based
-        }
+    const token = req.cookies?.[TOKEN_COOKIE];
+    const client = getClient(token);
+    let emptyReport = {
+        hits: {},
+        file: null,
+        text: null,
+        dateTime: dayjs().format('MMMM Do YYYY, H:mm')
     };
-    request.get(options, function (err, res, body) {
-        if (err) {
-            console.log(err);
-            return;
-        }
-        let emptyReport = {
-            hits: {},
-            file: null,
-            text: null,
-            dateTime: dayjs().format('MMMM Do YYYY, H:mm')
-        };
-        let metaData;
-
-        try {
-            metaData = JSON.parse(body);
-        } catch (e) {
-            response.send(emptyReport);
-            return;
-        }
-        if (metaData.data === undefined || metaData.data.length === 0) {
+    if (typeof wkt !== "string" || !WKT_PATTERN.test(wkt)) {
+        response.status(400).send({success: false, message: "The search area is not valid WKT"});
+        return;
+    }
+    getMeta(client, token, db, (schema || "") + addedSchemata).catch(e => {
+        console.log("Could not get the meta data for the conflict search:", e?.message || e);
+        return null;
+    }).then(function (metaData) {
+        if (!metaData || metaData.data === undefined || metaData.data.length === 0) {
             response.send(emptyReport);
             return;
         }
@@ -191,29 +234,13 @@ router.post('/api/extension/conflictSearch', function (req, response) {
             const $sqlConflict = JSON.parse(metaDataKeys[table].meta)?.sql_conflict ? "(" + JSON.parse(metaDataKeys[table].meta)?.sql_conflict?.replace("@WHERE@", where) + ") as _extra," : "";
             const sql = "SELECT " + $sqlConflict + fieldStr + ", ST_AsGeoJSON(" + searchBuffer + ") as _buffer, ST_LENGTH(ST_Intersection(" + geomField + ", ST_Transform(" + searchBuffer + "," + srid + "))) as _length, ST_AREA(ST_Intersection(" + geomField + ", ST_Transform(" + searchBuffer + "," + srid + "))) as _area FROM " + quotedTableName + " WHERE " + where;
             const queryables = JSON.parse(metaDataKeys[table].fieldconf);
-            let postData = {
-                    client_encoding: 'UTF8',
-                    srs: 4326,
-                    lifetime: 0,
-                    base64: true,
-                    q: base64url.encode(sql),
-                    key: (typeof req.session.gc2ApiKey !== "undefined" ? req.session.gc2ApiKey : "xxxxx" /*Dummy key is sent to prevent start of session*/)
-                },
-                options = {
-                    method: 'POST',
-                    body: JSON.stringify(postData),
-                    headers: {
-                        "Content-Type": 'application/json; charset=utf-8'
-                    }
-                },
-                uri = config.gc2.host + "/api/v2/sql/" + (req.session.subUser ? req.session.screenName + "@" + req.session.parentDb : db);
             return new Promise((resolve, reject) => {
                 try {
-                    fetch(uri, options)
-                        .then(response => response.json())
+                    // An error from GC2 is reported for the layer, as an answer with a message
+                    runSql(client, token, db, sql).catch(e => ({message: e?.message || "Network connection error", failed: true}))
                         .then(result => {
                             let time, data = [], tmp = [], error;
-                            if (result.code !== 200) {
+                            if (result.failed) {
                                 error = result.message;
                             }
                             time = new Date().getTime() - startTime;
@@ -267,7 +294,7 @@ router.post('/api/extension/conflictSearch', function (req, response) {
                                 num: ++count + "/" + metaDataFinal.data.length,
                                 time: time,
                                 id: socketId,
-                                error: error || (res.statusCode !== 200 ? result.message : null),
+                                error: error || null,
                                 message: result?.message,
                                 sql: meta.sql,
                                 meta: {
