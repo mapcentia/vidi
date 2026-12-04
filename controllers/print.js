@@ -15,6 +15,7 @@ const PDFMerge = require('pdf-merge');
 const AdmZip = require('adm-zip');
 const config = require("../config/config.js");
 const TOKEN_COOKIE = require('./gc2/token').TOKEN_COOKIE;
+const readSnapshot = require('./gc2/stateSnapshots').read;
 
 const timeout = config?.print?.timeout || 60000; // 60 seconds
 
@@ -120,22 +121,25 @@ router.post('/api/print', function (req, response) {
 );
 
 router.get('/api/print/:database', async function (req, res) {
-    const port = process.env.PORT ? process.env.PORT : 3000;
-    let uri = "http://127.0.0.1:" + port + '/api/state-snapshots/' + req.params.database + '/' + req.query.state;
-
-    let responseBody;
+    // The snapshot is read from the key-value store of the v4 API, which everybody can read it from
+    let parsedBody;
     try {
-        const r = await fetch(uri);
-        responseBody = await r.text();
+        const entry = await readSnapshot(req.params.database, req.query.state);
+        // What is stored under the key: {id, title, snapshot: {map, modules}, ...}
+        parsedBody = entry ? entry.snapshot : false;
     } catch (error) {
-        shared.throwError(res, 'INVALID_OR_EMPTY_EXTERNAL_API_REPLY', {error});
+        shared.throwError(res, 'INVALID_OR_EMPTY_EXTERNAL_API_REPLY', {error: error?.message});
+        return;
+    }
+    if (!parsedBody) {
+        shared.throwError(res, 'INVALID_SNAPSHOT_ID');
         return;
     }
 
     try {
-        let parsedBody = JSON.parse(responseBody);
-        if (!'print' in parsedBody.snapshot.modules) {
+        if (!parsedBody.snapshot?.modules?.print) {
             shared.throwError(res, 'NO_PRINT_IN_SNAPSHOT');
+            return;
         }
         let key = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
             let r = Math.random() * 16 | 0, v = c === 'x' ? r : (r & 0x3 | 0x8);
@@ -145,7 +149,10 @@ router.get('/api/print/:database', async function (req, res) {
         parsedBody.snapshot.modules.print.state = {"modules": {"layerTree": parsedBody.snapshot.modules.layerTree}};
         return print(key, parsedBody.snapshot.modules.print, req, res, true);
     } catch (e) {
-        console.log(e.message)
+        console.log(e.message);
+        if (!res.headersSent) {
+            res.status(500).send({success: false});
+        }
     }
 });
 

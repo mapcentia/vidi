@@ -361,8 +361,30 @@ the signed in user has both layers and their legends, the PDF of nobody signed i
 calls to GC2 in both prints are to the v4 API (`options`, `configurations`, `meta`, `map`, `ows`, `legends`).
 PNG tried out for nobody signed in.
 
-Not moved: static PNG (`controllers/static.js`), which is made for nobody signed in and reads the snapshot
-through the proxy; and the prints of `conflictSearch`, which are not tried out.
+Not tried out: the prints of `conflictSearch`.
+
+### Static PNG and the print of a snapshot
+
+Done (2026-12-04). There was little to move:
+
+- **Static PNG** (`/api/static`, `controllers/static.js`) is made by a browser on the server that opens
+  Vidi with nobody signed in, as before, so it shows what everybody may see. The page reads the snapshot
+  from the public key-value route of v4 and the rest from the v4 API. Tried out in a clean GC2 with a
+  snapshot and with a filter: all calls to GC2 are to the v4 API (`keyvalue`, `options`, `configurations`,
+  `meta`, `map`, `ows`, `legends`), without a token.
+- **A snapshot that is not there** is answered with 404 at once; before, the request was never answered.
+  An image that is not made within a minute is answered with 504.
+- **The print of a snapshot** (`GET /api/print/{db}?state=`) reads the snapshot with the SDK
+  (`read()` of `controllers/gc2/stateSnapshots.js`) and no longer by a request to Vidi's own proxy. A
+  snapshot that is not there or has no print in it is answered with an error, also where the request was
+  left without an answer before.
+- **A snapshot with a layer that needs a login** is answered with 403 and the names of the layers
+  (decided 2026-12-04: such a snapshot can't be shared as an image, but it must be told). Before, the
+  request was never answered, as the page waited for the layer. The server asks the public meta data of
+  GC2 for the layers of the snapshot; a layer that needs a login is not in it, so a layer that is no
+  longer there is refused the same way.
+- **Not changed:** a static PNG is made with nobody signed in, also when the one who asks is signed in.
+  The link to the image is made to be shared.
 
 ## Search
 

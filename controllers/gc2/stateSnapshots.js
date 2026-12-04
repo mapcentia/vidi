@@ -438,3 +438,5 @@ router.delete('/api/state-snapshots/:dataBase/:stateSnapshotKey', async (req, re
 });
 
 module.exports = router;
+// A snapshot by its id, for the print of a snapshot (controllers/print.js)
+module.exports.read = read;

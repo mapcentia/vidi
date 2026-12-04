@@ -72,6 +72,9 @@ and this project adheres to [CalVer](https://calver.org/).
     table symbols are stored in can be chosen with `store.table` (`settings.symbols` by default). The
     table must be a layer that is editable, with write for the service user. A database without a
     service user can no longer store symbols.
+  - Static PNG (`/api/static`) and the print of a snapshot read from the v4 API. A snapshot that is not
+    there is answered with 404, a snapshot with a layer that needs a login with 403, and an image that
+    is not made in time with 504; before, such requests were never answered.
   - Auto login is removed, as it doesn't work with tokens: it signed a user in on the server with a
     password kept in a cookie. The options `autoLoginPossible`, `extensionConfig.session.autoLogin` and
     `extensionConfig.session.autoLoginMaxAge` do nothing now.
