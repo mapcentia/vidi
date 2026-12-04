@@ -14,7 +14,7 @@ Vidi is a Node.js web-GIS application and front-end for [GC2](https://github.com
 ## Repo map (only the parts you usually touch)
 
 ```
-index.js                  Express bootstrap (sessions, redis/file store, mounts controllers + extensions)
+index.js                  Express bootstrap (mounts controllers + extensions; no sessions, a signed in user has a token)
 build.mjs                 esbuild-based build (replaces the old Gruntfile.js; Grunt is still present but legacy)
 config/
   config.js               Live config (NOT committed in real deployments — has gc2.host, extension wiring, print templates)
@@ -63,7 +63,6 @@ Templates: any `*.tmpl` file under `public/templates/` or `extensions/**/templat
 `config/config.js` is the single source of truth at runtime. Key sections:
 
 - `gc2.host` — required. Set in the file or via `GC2_HOST` env var; the server `process.exit(0)`s without it (see `index.js:34-37`).
-- `redis.host` — optional. If absent, sessions fall back to `session-file-store` in `/tmp/sessions`.
 - `extensions.browser` / `extensions.server` — arrays of `{ name: ["index", ...] }` objects naming the modules to load. Commented-out entries are normal (many optional extensions ship in-tree). See `config/config.js` for the canonical example.
 - `extensionConfig.<name>` — per-extension settings consumed by the extension code itself.
 - `print.templates`, `urlsIgnoredForCaching`, `staticRoutes`, `puppeteerProcesses` — see existing keys.

@@ -79,6 +79,10 @@ and this project adheres to [CalVer](https://calver.org/).
     token that works, and is told with a message when the token expires and can't be renewed. The routes
     `/api/session/start`, `stop`, `status` and `check` are removed. Feature info on raster values in layers
     that need a login doesn't work until GC2 has a counterpart in the v4 API.
+  - The proxies `/api/meta`, `/api/setting`, `/api/baselayer`, `/api/legend`, `/api/bulk`, `/api/key-value`
+    and `/api/feature` are removed, and so are the session on the server and its stores. Vidi no longer
+    uses Redis, and the options `redis` and `sessionMaxAge` do nothing. The `session` parameter in the URL
+    no longer signs a user in.
   - Auto login is removed, as it doesn't work with tokens: it signed a user in on the server with a
     password kept in a cookie. The options `autoLoginPossible`, `extensionConfig.session.autoLogin` and
     `extensionConfig.session.autoLoginMaxAge` do nothing now.

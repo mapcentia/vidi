@@ -152,26 +152,14 @@ module.exports = {
             pauseTimer();
         }
         pauseTimer();
-        // Set session from URL
-        if (typeof urlVars.session === "string") {
-            const MAXAGE = (config?.sessionMaxAge || 86400) / 86400; // In days
-            // Try to remove existing cookie
-            document.cookie = 'connect.gc2=; Max-Age=0; path=/; domain=' + location.host;
-            let options = {expires: MAXAGE};
-            // if we are using https, set the secure and sameSite flags
-            if (location.protocol === 'https:') {
-                options.secure = true;
-                options.sameSite = 'None';
-            }
-            cookie.set("connect.gc2", urlVars.session, options);
-            // Remove session from the URL if not print
-            if (!urlVars.px && !urlVars.py) {
-                const params = new URLSearchParams(window.location.search);
-                params.delete('session')
-                const loc = window.location
-                const newUrl = loc.origin + loc.pathname + (params.size >= 1 ? '?' + params.toString() : '')
-                history.pushState(null, '', newUrl);
-            }
+        // A session in the URL signed the user in before. There are no sessions on the server any more
+        // (see MIGRATION_V4.md), but it's still taken out of the URL, so it's not passed on.
+        if (typeof urlVars.session === "string" && !urlVars.px && !urlVars.py) {
+            const params = new URLSearchParams(window.location.search);
+            params.delete('session')
+            const loc = window.location
+            const newUrl = loc.origin + loc.pathname + (params.size >= 1 ? '?' + params.toString() : '')
+            history.pushState(null, '', newUrl);
         }
         // Set manifest
         const hostname = urlparser.hostname;

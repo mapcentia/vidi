@@ -7,17 +7,10 @@
 const express = require('express');
 const router = express.Router();
 
-router.use(require('./gc2/meta'));
 router.use(require('./gc2/stateSnapshots'));
-router.use(require('./gc2/setting'));
-router.use(require('./gc2/baseLayer'));
 router.use(require('./gc2/wms'));
-router.use(require('./gc2/keyValue'));
-router.use(require('./gc2/legend'));
 router.use(require('./gc2/sql'));
 router.use(require('./gc2/elasticsearch'));
-router.use(require('./gc2/feature'));
-router.use(require('./gc2/bulk'));
 router.use(require('./gc2/config'));
 router.use(require('./gc2/host'));
 router.use(require('./gc2/token'));

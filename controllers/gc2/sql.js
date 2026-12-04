@@ -13,6 +13,11 @@ const {Readable} = require('stream');
 // Milliseconds between the times the compression is told to send what it has of an NDJSON response
 const NDJSON_FLUSH_INTERVAL = 50;
 
+/**
+ * Sends a SQL statement to the v2 API of GC2. It's what is left of the SQL proxy: statements with
+ * "custom_data" (feature info on raster values) and "store" (results kept on the server), which the v4 API
+ * has no counterpart to. Everything else goes straight from the browser to the v4 API (see MIGRATION_V4.md).
+ */
 var query = async function (req, response) {
     req.setTimeout(0); // no timeout
     var db = req.params.db,
@@ -24,7 +29,6 @@ var query = async function (req, response) {
         format = req.body.format || req.query.format,
         custom_data = req.body.custom_data || req.query.custom_data,
         store = req.body.store || req.query.store,
-        userName,
         fileName,
         headers,
         uri,
@@ -41,20 +45,13 @@ var query = async function (req, response) {
         lifetime,
         client_encoding: client_encoding || "UTF8",
         format: format ? format : "geojson",
-        key: typeof req?.session?.gc2ApiKey !== "undefined" ? req.session.gc2ApiKey : "xxxxx", //Dummy key is sent to prevent start of session
+        key: "xxxxx", //Dummy key is sent to prevent start of session
         custom_data: custom_data || ""
     };
 
-    // Check if user is a sub user
-    if (req?.session?.screenName && req?.session?.subUser) {
-        userName = req.session.screenName + "@" + db;
-    } else {
-        userName = db;
-    }
-
-    uri = custom_data !== null && custom_data !== undefined && custom_data !== "null" ? config.host + "/api/v2/sqlwrapper/" + userName : config.host + "/api/v2/sql/" + userName;
-
-    console.log(uri);
+    // The statement is run for nobody signed in: the v2 API can't take the token of the user. The browser
+    // only sends statements here that the v4 API has no counterpart to (see gc2Client.fetchSql()).
+    uri = custom_data !== null && custom_data !== undefined && custom_data !== "null" ? config.host + "/api/v2/sqlwrapper/" + db : config.host + "/api/v2/sql/" + db;
 
     if (format === "excel") {
         fileName = key + ".xlsx";

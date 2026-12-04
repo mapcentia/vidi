@@ -128,12 +128,3 @@ Når det skal bruges i URL'en skal filter objektet Base64URL kodes. Det ligner d
 
     Base64URL er en afart af Base64, som ikke kan indeholde tegnene +=/ og er derfor "url sikker". https://www.npmjs.com/package/base64url
 
-Start session
-*****************************************************************
-
-``session`` parameteren kan logge en bruger ind, når Vidi startes. Værdien skal være et session id på en allerede aktiv session.
-
- .. note::
-
-    Af sikkerhedmæssige årsager fjernes denne parameter automatisk efter opstart af Vidi.
-

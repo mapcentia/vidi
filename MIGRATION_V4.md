@@ -425,11 +425,37 @@ Attention points:
 - **External OpenID providers:** the sign in page still lets the user pick a database and "superuser"
   when the token names more than one, but the choice was used by `/api/v2/session/token`, which is no
   longer called, so it does nothing. There is still no replacement in v4.
-- **`express-session` and Redis are still set up** in `index.js`, and the unused proxies still read
-  `req.session`, which is now never filled in. They go with the clean-up. An extension outside the core
-  that reads `req.session.gc2SessionId` (like `fkg_foto`) gets nothing from it any more.
+- **An extension outside the core that reads `req.session`** (like `fkg_foto`, with
+  `req?.session?.gc2SessionId`) gets nothing from it: there is no session (see "Clean-up").
 - **Nothing ends a token early.** A user who is removed in GC2 is signed in until the access token
   expires, where the old check asked GC2 every minute if the session was alive.
+
+## Clean-up
+
+Done (2026-12-04), after the last use of the session was gone:
+
+- **Removed proxies:** `/api/meta`, `/api/setting`, `/api/baselayer`, `/api/legend`, `/api/bulk`,
+  `/api/key-value` and `/api/feature` (`controllers/gc2/*.js`), which nothing in Vidi called any more, and
+  the API test of `/api/key-value`.
+- **Removed session:** `express-session` and its stores (Redis and files in `/tmp/sessions`) are no longer
+  set up in `index.js`, and the packages `express-session`, `connect-redis`, `redis` and
+  `session-file-store` are taken out. The options `redis` and `sessionMaxAge` do nothing now, and Vidi
+  needs no Redis. The cookie `connect.gc2` is no longer set.
+- **The `session` parameter in the URL** signed a user in with the id of a session. It can't any more, and
+  is only taken out of the URL.
+- **Proxies that are left**, and why:
+
+| Route | Calls | Why it's left |
+|---|---|---|
+| `/api/wms`, `/api/mapcache` | v4 `ows` and `mapcache` | Images of layers that need a login can't be asked for with a token in a header |
+| `/api/state-snapshots` | v4 keyvalue with a guest token, v2 keyvalue | The snapshots of browsers, and the older ones without an owner |
+| `/api/gc2/config` | v4 configurations | Run-time configurations by name |
+| `/api/sql` | v2 `sql` and `sqlwrapper`, always as nobody | `custom_data` (feature info on raster values) and `store`, and the extension `aau` |
+| `/api/elasticsearch` | v2 `elasticsearch` | The older search module `danish` |
+| `/api/symbols`, `/api/extension/conflictSearch`, `/api/print`, `/api/static` | v4 with the SDK | Work done on the server |
+
+Not cleaned: the fake GC2 of the tests still answers the v1 routes the removed proxies called, and the
+service worker still has rules for `/api/feature`.
 
 ## Search
 
