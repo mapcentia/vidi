@@ -234,7 +234,7 @@ and this project adheres to [CalVer](https://calver.org/).
   whose stored state had a list where the states of the modules are kept by name. A state gets that when a
   state snapshot that has such a list is applied.
 - A print from a browser where the order of the layers was never changed did not finish.
-- A layer that is switched to WebGL keeps the filters that were set while it was shown as another type.
+- A layer switched to WebGL keeps the filters that were set while it was shown as another type.
   The store of the WebGL layer was made when the layer tree was built, with the filters of that moment.
 - The server no longer goes down when the host of the run-time config files (`configUrl`) can't be
   reached. The request for the config is answered with 502 instead.
