@@ -86,8 +86,11 @@ no server behind it: `isAuthenticated()`, `getUserName()` and `getProperties()` 
 
 ### Open decisions
 
-- The rate limit of GC2 (120 calls a minute for each token) is too low for a conflict search over many
-  layers, and for a map client in general.
+- The rate limit of GC2: the default is raised to 1200 calls a minute for each token (decided
+  2026-12-09, geocloud2 commit `99010a0e` on local master, not pushed or deployed). A server that sets
+  `apiV4.rateLimitPerMinute` itself keeps its value. Left: the conflict search waits a fixed 8 seconds on
+  429, as the error of the SDK doesn't give the `Retry-After` header GC2 now sends; GC2 has no SQL batch
+  without a transaction, and no limit for calls without a token.
 - Should a database without a default user be an error, so the fall back to v2 `keyvalue` can go?
 - Should `@mapcentia/danish-search` use v4 by default?
 - Should GC2 have a client credentials grant, so the service user of the symbols is not a password in the
@@ -138,7 +141,7 @@ What was found on the way:
   (`browser/modules/layerTree/index.js`), so their statements go to v4 like those of other vector layers
   (verified). The service worker still has code for `custom_data.virtual_layer`, which nothing sends.
 - **v4 is strict about the body of a statement:** unknown fields are refused, and `srs` must be a number.
-- **Rate limit:** statements with a token count against the limit of 120 calls a minute. Feature info sends
+- **Rate limit:** statements with a token count against the limit of calls a minute (120 at first, 1200 by default since 2026-12-09). Feature info sends
   one statement for each layer that is on, and a vector layer with dynamic load one for each move of the map.
 
 - **The service worker** took requests for the host of GC2 as files: it dropped the `Authorization` header and
@@ -200,7 +203,7 @@ user and a public OAuth client in each database. The public routes, SQL among th
 | Login with an external OpenID provider (`/api/v2/session/token`) | No replacement found |
 | Preflight requests | The `OPTIONS` answers have no `Access-Control-Max-Age`, so each request with a token costs a preflight |
 | Feature info on raster values | The v2 `sqlwrapper` looks the values of a raster up when `custom_data` is a list of nine values. No counterpart in v4 |
-| Rate limit | 120 calls a minute for each token by default (1200 for OWS). Too low for a map client, so it has to be configured. Calls without a token are not limited |
+| Rate limit | 1200 calls a minute for each token by default since 2026-12-09 (it was 120, which was too low for a map client), with a counter of its own for OWS, also 1200. Answers to calls with a token have `X-RateLimit-Limit`, `-Remaining` and `-Reset`, and a 429 has `Retry-After`. Calls without a token are not limited |
 | Symbols, search | Need a token; a guest token is enough for symbols, search is only allowed in `public`, the user's own schema and `publicSchemas` |
 
 ### Closed since the first version of the list
@@ -369,10 +372,11 @@ report and the Excel file.
 - **The token** is the one the browser has handed to Vidi (the cookie of `controllers/gc2/token.js`). The
   browser renews it before a search if it's about to expire.
 - **The search area** is checked to be WKT before it's put into the statements.
-- **The rate limit of GC2** counts every statement for a token (120 a minute by default,
-  `apiV4.rateLimitPerMinute` in GC2). A search with a token through more layers than that is refused by
-  GC2 for the rest of the minute. A refused statement is sent again after 8 seconds, up to 8 times, so
-  the search is done, but slowly. The limit has to be raised in GC2 for databases with many layers.
+- **The rate limit of GC2** counts every statement for a token (`apiV4.rateLimitPerMinute` in GC2: 120 a
+  minute at first, 1200 by default since 2026-12-09, once a server runs that build). A search with a
+  token through more layers than that is refused by GC2 for the rest of the minute. A refused statement
+  is sent again after 8 seconds, up to 8 times, so the search is done, but slowly. GC2 now tells how long
+  to wait in `Retry-After`, which the search can't read: the error of the SDK has no headers.
   Searches without a token are not limited. (The v4 API takes a list of statements in one call, but runs
   them in one transaction, so one failing layer would fail them all.)
 
