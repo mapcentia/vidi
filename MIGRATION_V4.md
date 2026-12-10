@@ -15,7 +15,7 @@ The list of gaps was gone through again on 2026-12-02 against the local build of
 
 ## Status
 
-Done on the branch `feature/v4-migration` (2026-12-02):
+Done on the branch `feature/v4-migration` (2026-12-10):
 
 The SDK is the released version (`"@mapcentia/gc2-sdk": "^0.3.16"` in `package.json`, since 2026-12-04;
 before that a local checkout).
@@ -25,11 +25,11 @@ before that a local checkout).
 | Options of GC2 | `GET /api/v4/options` from the browser (`browser/modules/gc2Client.js`), put in the global variables the v1 script set | |
 | Map view of a schema | `GET /api/v4/map/database/{db}/schema/{schema}` (`browser/modules/setting.js`), with `extent_restrict` to lock the map | |
 | Meta data | `GET /api/v4/meta/database/{db}/{query}` without a token and `GET /api/v4/meta/{query}` with one, translated to the shape of v1 by `browser/modules/metaAdapter.js` | |
-| Sign in | The token of the code flow is kept (`public/openid.html`) and renewed (`gc2Client.js`). A user is signed in when there is a token that works; the session extension tells the user when it can't be renewed. No session is started on the server (see "Sign in without a session") | External OpenID providers are not moved |
+| Sign in | The token of the code flow is kept (`public/openid.html`) and renewed (`gc2Client.js`). A user is signed in when there is a token that works; the session extension tells the user when it can't be renewed. No session is started on the server (see "Sign in without a session"). With an external OpenID provider the sign in still goes through GC2, which issues the token (see "Sign in with an external OpenID provider") | |
 | Where GC2 is | `/api/gc2/host` on the Vidi server, from `gc2.publicHost` or `gc2.host` | |
 | SQL | `POST /api/v4/sql` with a token and `POST /api/v4/sql/database/{db}` without one, through `Sql.execRaw()` and `SqlNoToken.postSqlNoTokenRaw()` of the SDK (`gc2Client.fetchSql()`; a statement that must not be cached goes through `requestRaw()`, as the SDK can't put `nocache` in the URL), for vector layers, WebGL layers (NDJSON), feature info, downloads, the autocomplete of filters and "fit bounds to filter" | Statements with `custom_data` (feature info on raster values) or `store`, and the Danish search, which calls another GC2 |
 | Legends | `GET /api/v4/legends/database/{db}/{layers}` with the SDK (`gc2Client.getLegend()`) | |
-| Map images | `/api/v4/ows/schema/{schema}/database/{db}` and `/api/v4/mapcache/database/{db}/...` straight from the browser for layers that are open for reading, and for all layers drawn by MapLibre (vector tiles, and raster layers with `rasterLayersInMaplibre`), which get the token in a header (`gc2Client.getHeadersFor()`, `transformRequest` in `maplibreLayers.js`) | Layers that need a login and are drawn by Leaflet go through `/api/wms` and `/api/mapcache`. The proxy calls the v4 API with the token from a cookie (`controllers/gc2/token.js`), or the older API with a session that was started without a token. Base layers from another GC2 (TMS) are unchanged |
+| Map images | `/api/v4/ows/schema/{schema}/database/{db}` and `/api/v4/mapcache/database/{db}/...` straight from the browser for layers that are open for reading, and for all layers drawn by MapLibre (vector tiles, and raster layers with `rasterLayersInMaplibre`), which get the token in a header (`gc2Client.getHeadersFor()`, `transformRequest` in `maplibreLayers.js`) | Layers that need a login and are drawn by Leaflet go through `/api/wms` and `/api/mapcache`. The proxy calls the v4 API with the token from a cookie (`controllers/gc2/token.js`). Base layers from another GC2 (TMS) are unchanged |
 | Editor | `POST`, `PATCH` and `DELETE` on `/api/v4/schemas/{schema}/tables/{table}/features` with the token of a signed in user, through the SDK, and without one on the public route `/api/v4/features/database/{db}/schemas/{schema}/tables/{table}` (`gc2Client.features`, used by `browser/modules/api-bridge/index.js`) | Nothing. The proxy `/api/feature` is no longer used by Vidi |
 | State snapshots | Read by id on `/api/v4/keyvalue/database/{db}/{key}` without a token; the snapshots of a signed in user on `/api/v4/keyvalue` with the SDK (`gc2Client.keyvalue`, `browser/modules/stateSnapshots/store.js`) | Snapshots of browsers go through `/api/state-snapshots`, which uses v4 with a guest token. The v2 key-value store is used for databases without a default user and for old snapshots without an owner |
 | Configurations | `/api/v4/configurations/database/{db}[/{key}]` for the published ones and `/api/v4/configurations[/{key}]` with the token of the owner of the database, read by the proxy `/api/gc2/config` (`controllers/gc2/config.js`) | The proxy is kept on purpose: a configuration can point to other files with `$ref`, which are fetched and put in on the server |
@@ -39,7 +39,8 @@ What is not moved yet is listed in "What is left" below.
 
 ## What is left
 
-As of 2026-12-04. Vidi is not ready for production before the first group is done or decided.
+As of 2026-12-10. Vidi is not ready for production before the first group is done or decided, and the
+changes in GC2 it depends on are deployed.
 
 ### In Vidi, still on the v1/v2 API
 
@@ -49,7 +50,7 @@ As of 2026-12-04. Vidi is not ready for production before the first group is don
 | Results kept on the server (`store`) | `gc2Client.fetchSql()`, proxy `/api/sql` | v2 `sql`, as nobody | Run the statement with the SDK on the server, with the token of the user |
 | The older search module `danish` | `browser/modules/search/danish.js`, proxies `/api/elasticsearch` and `/api/sql` | v2 `elasticsearch` | The new module `danishSearch` lacks ESR/SFE and the "advanced" results in the draw module. Then `danish` and the proxy can go |
 | Older state snapshots without an owner, and snapshots of browsers in a database without a default user | `controllers/gc2/stateSnapshots.js` | v2 `keyvalue` | Decided to wait: move the owner of the old ones into v4, and decide if a missing default user is an error |
-| Sign in with an external OpenID provider (Keycloak) | `public/openid.html` | v4 | The sign in goes through GC2, see "Sign in with an external OpenID provider". Needs a GC2 with the OpenID login of v4. Left: a Vidi opened with a token of the provider (token exchange) |
+| A Vidi opened with a token of an external OpenID provider (a portal) | - | - | The sign in itself goes through GC2 and is done. Left: trade the token of the provider for a GC2 token (token exchange), see "Sign in with an external OpenID provider" |
 | Leftovers of v2 addresses | `browser/modules/geocloud.js`, `browser/modules/configSwitcher/components/ConfigSwitcher.js`, rules for `/api/feature` in the service worker | - | Clean-up |
 
 ### Extensions outside the core
@@ -69,6 +70,8 @@ no server behind it: `isAuthenticated()`, `getUserName()` and `getProperties()` 
 
 ### Not tried out
 
+- The sign in at Keycloak and the sign out from Vidi. Only that the sign in page reaches GC2, which shows
+  "Continue with Keycloak", is seen.
 - Conflict search and symbols from the interface, the print of a conflict search, and symbols written to
   `settings.symbols` with a sub-user.
 - Print against a real GC2 with several pages, PNG print as a signed in user, and the print of a snapshot
@@ -77,12 +80,16 @@ no server behind it: `isAuthenticated()`, `getUserName()` and `getProperties()` 
 
 ### Outside Vidi, before the branch can be merged
 
-- **geocloud2**, not committed or merged, and Vidi depends on all of them: the public search route,
-  `fix/search-build-timeout`, `fix/keyvalue-empty-object`, `fix/settings-tables-in-table-model`, and the
-  earlier `feat/features-public`, `feat/sql-public-no-default-user` and `fix/v4-sql-geo-format`.
+- **geocloud2:** the routes and fixes Vidi depends on are on `master` and pushed: the public SQL, feature,
+  key-value and search routes, `geo_format` in the SQL API, the build of search indexes, empty objects in
+  the key-value store and the settings tables. On the local `master` only, not pushed: the rate limit
+  (`99010a0e`) and `email`/`properties` in the tokens of every grant (`f02546c6`), which the editor needs
+  after a token is renewed. On the branch `feat/openid-login-v4`, pushed but not merged: the sign in with
+  an external OpenID provider. None of it is known to be deployed.
 - **gc2-js-sdk:** done. Version 0.3.16 is released and is the one in `package.json` (2026-12-04).
-- **danish-search:** the options `api`, `tables`, `extraSearches` and `size` are not committed.
-  `package.json` points at the local checkout (`file:../danish-search`).
+- **danish-search:** the options for v4 are committed and pushed (`6b11f47`), but not released: npm has
+  version 0.1.0 of 2026-11-05. `package.json` points at the local checkout (`file:../danish-search`), and
+  must point at a released version before the branch is merged.
 
 ### Open decisions
 
