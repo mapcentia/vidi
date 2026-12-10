@@ -261,11 +261,8 @@ module.exports = {
                     // The tokens are removed, and with them the cookie the server has. GC2 is then asked
                     // to sign the user out too.
                     setSignedOut(parent);
-                    if (window?.gc2Options?.openIdConfig?.logoutUri) {
-                        authWin = utils.popupCenter(window.gc2Options.openIdConfig.logoutUri + '?client_id=', 600, 800, "Sign out");
-                    } else {
-                        authWin = utils.popupCenter(window.gc2Options.host + '/signout?redirect_uri=' + decodeURIComponent(window.location.origin + '/openid.html'), 600, 800, "Sign out");
-                    }
+                    // GC2 signs the user out at an external OpenID provider too, when one is set up
+                    authWin = utils.popupCenter(window.gc2Options.host + '/signout?redirect_uri=' + encodeURIComponent(window.location.origin + '/openid.html'), 600, 800, "Sign out");
                 }
             }
 

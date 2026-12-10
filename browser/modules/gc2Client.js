@@ -294,22 +294,11 @@ const _self = {
     loadOptions: () => {
         if (!optionsPromise) {
             optionsPromise = new ServerOptions(createCentiaClient({baseUrl: getHost()})).getOptions().then(options => {
-                const openId = options.open_id;
                 const here = options.client_keys?.here;
                 window.gc2Options = {
                     host: getHost(),
                     subDomainsForTiles: options.sub_domains_for_tiles,
-                    hereApp: here ? {App_Id: here.app_id, App_Code: here.app_code} : undefined,
-                    openIdConfig: openId ? {
-                        clientId: openId.client_id,
-                        host: openId.host,
-                        authUri: openId.auth_uri,
-                        tokenUri: openId.token_uri,
-                        logoutUri: openId.logout_uri,
-                        metadataUri: openId.metadata_uri,
-                        scope: openId.scope,
-                        redirectUris: openId.redirect_uris
-                    } : undefined
+                    hereApp: here ? {App_Id: here.app_id, App_Code: here.app_code} : undefined
                 };
                 if (Array.isArray(options.base_layers) && options.base_layers.length > 0) {
                     window.setBaseLayers = options.base_layers;

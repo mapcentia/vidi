@@ -83,6 +83,10 @@ and this project adheres to [CalVer](https://calver.org/).
     and `/api/feature` are removed, and so are the session on the server and its stores. Vidi no longer
     uses Redis, and the options `redis` and `sessionMaxAge` do nothing. The `session` parameter in the URL
     no longer signs a user in.
+  - With an external OpenID provider (like Keycloak) set up in GC2, the sign in goes through GC2, which
+    sends the user on to the provider and issues its own token. Vidi no longer signs in at the provider
+    itself, and the database is picked at GC2. Sign out goes through GC2 too. It needs a GC2 with the
+    OpenID login of the v4 API.
   - Auto login is removed, as it doesn't work with tokens: it signed a user in on the server with a
     password kept in a cookie. The options `autoLoginPossible`, `extensionConfig.session.autoLogin` and
     `extensionConfig.session.autoLoginMaxAge` do nothing now.

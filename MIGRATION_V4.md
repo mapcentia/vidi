@@ -49,7 +49,7 @@ As of 2026-12-04. Vidi is not ready for production before the first group is don
 | Results kept on the server (`store`) | `gc2Client.fetchSql()`, proxy `/api/sql` | v2 `sql`, as nobody | Run the statement with the SDK on the server, with the token of the user |
 | The older search module `danish` | `browser/modules/search/danish.js`, proxies `/api/elasticsearch` and `/api/sql` | v2 `elasticsearch` | The new module `danishSearch` lacks ESR/SFE and the "advanced" results in the draw module. Then `danish` and the proxy can go |
 | Older state snapshots without an owner, and snapshots of browsers in a database without a default user | `controllers/gc2/stateSnapshots.js` | v2 `keyvalue` | Decided to wait: move the owner of the old ones into v4, and decide if a missing default user is an error |
-| Sign in with an external OpenID provider | `public/openid.html` (`/api/v2/session/nonce`, `/api/v2/database/search`) | v2 | No replacement in v4. The choice of database and "superuser" does nothing now |
+| Sign in with an external OpenID provider (Keycloak) | `public/openid.html` | v4 | The sign in goes through GC2, see "Sign in with an external OpenID provider". Needs a GC2 with the OpenID login of v4. Left: a Vidi opened with a token of the provider (token exchange) |
 | Leftovers of v2 addresses | `browser/modules/geocloud.js`, `browser/modules/configSwitcher/components/ConfigSwitcher.js`, rules for `/api/feature` in the service worker | - | Clean-up |
 
 ### Extensions outside the core
@@ -492,6 +492,74 @@ Attention points:
   `req?.session?.gc2SessionId`) gets nothing from it: there is no session (see "Clean-up").
 - **Nothing ends a token early.** A user who is removed in GC2 is signed in until the access token
   expires, where the old check asked GC2 every minute if the session was alive.
+
+## Sign in with an external OpenID provider
+
+Decided 2026-12-09 and made in GC2 on the branch `feat/openid-login-v4` (2026-12-10; not merged, pushed
+or deployed, and nothing of it is tried out from Vidi). The documentation is on that branch:
+`docs/pages/advanced/openid.rst` and `docs/superpowers/specs/2026-12-09-openid-login-v4-design.md`.
+
+- **GC2 is the one that signs in.** The clients keep GC2's own code flow and device flow against
+  `/api/v4/oauth`. GC2's sign in page sends the user on to the provider (Keycloak), maps the user and
+  gives out an ordinary GC2 token. What Vidi does about renewal and expiry is as before. The v4 API
+  doesn't take tokens of the provider. `public/openid.html` used to run the code flow against the
+  provider itself when the options of GC2 had `open_id`, and kept the provider's tokens as `gc2_tokens`,
+  which GC2 answered 401 to. It now always runs the code flow against GC2 (client `gc2-cli`).
+- **A token of the provider can be traded for a GC2 token** with a new grant on `/api/v4/oauth`, for a
+  Vidi that is opened by a portal where the user is signed in already. The shape of the call is not
+  settled. A GC2 without it answers 400.
+- **Sub-users are made at the first sign in**, and get their privileges and groups from the claims
+  (`claim_acl.json` on the GC2 server) at every sign in. A user with no matching claims is left as is, so
+  rights can be set in GC2 too; taking the last group from a user at the provider doesn't take the access.
+- **"superuser" in the claims** still signs the user in as the owner of the database (`uid` is the name of
+  the database).
+- **`properties` of the token**, which the editor reads, come from the claim `gc2_properties`.
+- **A token is for one database.** With several in the claims the user picks on GC2's sign in page, so the
+  picking in `public/openid.html` can go.
+- **A user who is shut out at the provider** keeps the access until the tokens run out, up to about 25
+  hours after the last sign in.
+- **Sign out in GC2 also signs out at the provider.** Vidi always opens `<gc2>/signout?redirect_uri=…`,
+  and no longer the `logout_uri` of the provider. `open_id` of the options is not read by Vidi any more.
+
+Proposed in GC2 (spec draft `docs/superpowers/specs/2026-12-09-openid-login-v4-design.md` in geocloud2,
+not approved): the trade is `POST /api/v4/oauth` with `grant_type`
+`urn:ietf:params:oauth:grant-type:token-exchange`, `subject_token`, `subject_token_type`, `client_id`,
+`database` and `superuser`; `/signout?redirect_uri=` signs out at the provider and comes back; and when a
+claim matches, the claims set privileges and groups at every sign in, over what is set by hand.
+Decided since: the trade only takes tokens the provider has given to clients on a list on the GC2 server
+(`openIdConfig.trustedClientIds` and `openIdConfig.clientId`), so the client a portal gets its token
+with must be on it; and with the provider set up, its button takes the place of GC2's own form for name
+and password on the sign in page.
+
+**A token that is renewed lacked `properties` and `email`:** the refresh token of the code flow was made
+without them (and the tokens of the password grant had no e-mail, those of the device flow neither of
+them). Vidi reads both from the access token (`gc2Client.getUser()`), so a page opened after the first
+renewal, an hour after the sign in, showed no e-mail and gave the editor no properties, where the session
+had them. Fixed in GC2 (geocloud2 commit `f02546c6` on local master, with tests, not pushed or deployed
+2026-12-09). Vidi has no way around it for a GC2 without the fix; it could ask
+`GET /api/v4/users/{uid}`.
+
+As made in GC2:
+
+- **The trade** takes `subject_token` (with `kid` in its header), `subject_token_type`, `database`,
+  `superuser` (to ask to be the owner) and `client_id`, and answers as the other grants plus
+  `issued_token_type`. Errors have `error` and `error_description`: 400 `invalid_request` and
+  `invalid_grant`, 401 `unsupported_grant_type` when the server has no provider, 502
+  `temporarily_unavailable` when the provider can't be reached. An older GC2 answers 400 to a JSON body.
+- **Sign in page:** with `openIdConfig.clientSecret` set on the server, "Continue with ..." is shown
+  in the place of the form. With `parentdb` sent along the user is always a sub-user of that database.
+- **Sign out:** `GET /signout?redirect_uri=` goes by the sign out of the provider and
+  `<host>/signout/done` before it comes back to `redirect_uri`, so there is one more round of redirects.
+- **At the provider:** `<host>/openid/callback` and `<host>/signout/done` must be registered on the client
+  of GC2. The claims GC2 reads are `database`, `superuser`, `preferred_username`, `email` and
+  `gc2_properties`.
+
+Done in Vidi: the database picking and the calls to `/api/v2/session/nonce` and
+`/api/v2/database/search` are out of `public/openid.html`, and the sign out goes through GC2. Checked:
+the sign in page goes to `/auth` of a GC2 with Keycloak set up, which shows "Continue with Keycloak".
+The sign in at Keycloak itself and the sign out are not tried from Vidi.
+
+Left in Vidi: the trade of a token for the portal case.
 
 ## Clean-up
 
