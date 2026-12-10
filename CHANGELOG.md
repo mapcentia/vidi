@@ -15,14 +15,6 @@ and this project adheres to [CalVer](https://calver.org/).
   layer tree, with an `MVT` base layer the canvas lies just above the raster base layers, and
   without one it takes the place of the top most MapLibre overlay. Base layers shown in the
   side-by-side/overlay mode still get a canvas of their own, as they are clipped and faded one by one.
-- "Display two layers at once" works with `MVT` base layers. A base layer of type `MVT` covered
-  the whole map instead of its own side, as the container of a MapLibre map can't be clipped by
-  the side-by-side control. Each of the two layers now has a pane of its own, which is clipped
-  and faded, and stacked with the other layer in the order they are chosen.
-- WebGL layers are drawn while their features are streamed from the server (NDJSON). Before the
-  layer was first shown when the whole stream was received. The features are handed over to
-  MapLibre in batches, and only the tiles touched by a batch are redrawn. Clicking a feature opens
-  the same pop-up as for vector layers.
 - Feature info on click works for vector tile (MVT) layers. They are queried on the server like
   raster tile layers, so the info templates, field configuration and editing are the same.
 - `crossMultiSelect` works across all four layer types. A click on a vector or WebGL feature, or
@@ -30,17 +22,6 @@ and this project adheres to [CalVer](https://calver.org/).
   tile and vector tile layers at the point.
 - Features of WebGL layers can be edited and deleted from the pop-up. A selected feature gets a
   Leaflet layer of its own, which highlights it and is handed over to the editor.
-- After an edit is committed, the representation of the layer which is shown (vector, vector tile
-  or WebGL) is reloaded. Before a vector tile or WebGL layer was switched to its default type.
-- WebGL layers can be filtered like vector layers. The "More tools" button is enabled for a WebGL
-  layer which is switched on, and gives access to the filters. A changed filter streams the
-  features again with the filter applied on the server.
-- With `crossMultiSelect` the feature opened in the pop-up is dashed, and it becomes solid again
-  when it's closed or another feature is opened. This works the same for all four layer types:
-  before only vector features went back to solid, and a clicked vector feature was dashed from the
-  start without being opened. The highlight of a selected WebGL feature has the same style as the
-  result of feature info on tile layers (`tiles_selected_style` in the meta of the layer or red).
-- Switching between `MVT` base layers no longer creates a new MapLibre map. The sources and layers
   of the style are swapped inside the shared map, so overlays and their data stay in place.
 - MapLibre GL JS is upgraded from 5.24 to 6.19. Version 6 ships as ES modules only, so the build now
   bundles it into `libs.min.js` as the global `maplibregl` and copies its worker to
@@ -64,15 +45,10 @@ and this project adheres to [CalVer](https://calver.org/).
 - Layers that are known at start up (from the anchor, from `activeLayers`, from `restoreStateOnStartup`
   or from a snapshot) are switched on before meta data of the schemata is fetched. Meta data is fetched
   for just these layers first, which is much faster than for whole schemata.
-- The layer tree no longer waits one second before it switches on the active layers and reports that it's
-  ready.
 - WebGL layers are drawn progressively while their features arrive. The features are handed over to
   MapLibre every 100 ms instead of 5000 at a time, so layers with fewer features no longer show up all at
   once at the end. The proxy for SQL tells the compression to send what it has of an NDJSON response:
   brotli, which browsers ask for, held the first data back for 0.3-0.4 seconds.
-- The spinner of the load screen is an SVG that is shown from the very first paint, so the first contentful
-  paint (FCP) comes right away. Before, the spinner was a styled `div`, which browsers don't count as
-  content, so the first contentful paint came when all scripts were run.
 
 ### Added
 - The API and puppeteer tests start a fake GC2 (`test/fake-gc2`) and a Vidi that uses it, so `npm test` no
@@ -103,8 +79,7 @@ and this project adheres to [CalVer](https://calver.org/).
   and the ones of polygons and points are placed at the feature.
 - New run configuration setting `rasterLayersInMaplibre`. When it's `true`, the raster tile layers
   (tiled and single tiled) are drawn by MapLibre in the shared MapLibre map instead of by Leaflet,
-  so a mix of raster, vector tile and WebGL layers is stacked by the order of the layer tree. A
-  single tiled layer is one image for the view, which is requested again when the map is moved. The
+  so a mix of raster, vector tile and WebGL layers is stacked by the order of the layer tree. The
   setting has effect in `EPSG:3857` and `EPSG:25832`, and not for base layers. Default is `false`.
 - The layers drawn by MapLibre (vector tile, WebGL and raster with `rasterLayersInMaplibre`) work
   when the map is in `EPSG:25832` (`crs` in the run configuration). The projection is registered in
@@ -118,15 +93,10 @@ and this project adheres to [CalVer](https://calver.org/).
   is drawn in a canvas of its own, which is faded as a whole, so the layers of the style are not
   seen through each other and the overlays are not faded. It's moved back to the shared MapLibre
   map when it's opaque again.
-- Mouse over works on vector tile (MVT) and WebGL layers with the same setup as the UTF grid of
-  raster tile layers and vector layers use: the meta properties `hover_active` and
-  `info_template_hover` of the layer and the `mouseover` property of its fields. The attributes are
-  read from the features in the browser, so no UTF grid is requested for these layers.
 - New config option `restoreStateOnStartup`. When `true`, the layers that were switched on, the
   view of the map and the base layer are restored from the locally stored state when Vidi is started without an anchor
   in the URL. An anchor or a `state` snapshot in the URL still decides, as before. The restored layers keep their
-  filters. The view of the
-  map and the base layer are stored in the state as `mapView` when the option is set.
+  filters. The view of the map and the base layer are stored in the state as `mapView` when the option is set.
 - The session extension checks every 60 seconds if a signed in session is still alive, both in Vidi
   and in GC2 (new endpoint `/api/session/check`). If the session is dead, the interface is reset to
   signed out and a modal tells the user. Before, a session died silently. The interval is set in
@@ -143,10 +113,9 @@ and this project adheres to [CalVer](https://calver.org/).
   without the header, so the whole file was downloaded (and cached) instead of the requested byte range.
 
 ### Fixed
+- URL to Skåfotos is changed to `https://skraafoto.dataforsyningen.dk`.
 - The server no longer goes down when the host of the run-time config files (`configUrl`) can't be
   reached. The request for the config is answered with 502 instead.
-- The active layers were switched on twice when the service worker got ready after the layer tree was
-  built, typically on the first visit. This requested the layers twice and wrote them twice in the anchor.
 - Meta data that is fetched for single layers before their schema no longer changes the order of the
   layers in the layer tree.
 - The layer tree registered its listeners for layer events again each time the tree was built, also for
