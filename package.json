@@ -79,8 +79,8 @@
   },
   "dependencies": {
     "@googlemaps/js-api-loader": "^1.16.2",
+    "@mapcentia/danish-search": "^0.1.0",
     "@mapcentia/gc2-js-client": "^0.0.12",
-    "@mapcentia/danish-search": "file:../danish-search",
     "@mapcentia/gc2-sdk": "^0.3.16",
     "@maplibre/maplibre-gl-leaflet": "^0.1.4",
     "@rjsf/core": "^6.4.1",
