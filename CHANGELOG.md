@@ -87,6 +87,12 @@ and this project adheres to [CalVer](https://calver.org/).
     sends the user on to the provider and issues its own token. Vidi no longer signs in at the provider
     itself, and the database is picked at GC2. Sign out goes through GC2 too. It needs a GC2 with the
     OpenID login of the v4 API.
+  - A page that embeds Vidi, and where the user is signed in at the external OpenID provider of GC2
+    already, can sign the user in without the sign in page: `embedApi.signIn(token, frame)` hands Vidi
+    the token of the provider, which is traded for a token of GC2 (token exchange). `embedApi.signOut()`
+    signs out, and the callbacks `embedApi.signedIn` and `embedApi.signInExpired` tell how it went and
+    when a new token is needed. The new option `extensionConfig.session.signInOrigins` limits which pages
+    may do it.
   - Auto login is removed, as it doesn't work with tokens: it signed a user in on the server with a
     password kept in a cookie. The options `autoLoginPossible`, `extensionConfig.session.autoLogin` and
     `extensionConfig.session.autoLoginMaxAge` do nothing now.

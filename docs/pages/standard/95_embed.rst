@@ -145,4 +145,41 @@ Hvis et kort er indlejret med ``data-vidi-frame-name="kort1"`` kan callbacks def
         console.log("Aktive lag er klar")
     }
 
+**Log ind med et token fra en ekstern OpenID-udbyder**
+
+Er brugeren allerede logget ind på hjemmesiden hos den OpenID-udbyder (fx Keycloak), som GC2 er sat op med, kan hjemmesiden logge brugeren ind i det indlejrede kort uden en login-side. Hjemmesiden giver Vidi brugerens token fra udbyderen, og Vidi bytter det hos GC2 til et GC2-token (token exchange).
+
+.. csv-table:: Embed API - log ind
+   :header: "Funktion", "Beskrivelse"
+
+   "embedApi.signIn(<string> *token*, <string> *frame*, <object> *options*)", "Logger brugeren ind med et ID-token eller access-token (JWT) fra udbyderen. *options* kan udelades: ``tokenType`` er ``'id_token'`` (standard) eller ``'access_token'``, og ``superuser: true`` logger ind som databasens ejer, hvis brugerens claims tillader det. :raw-html:`<br />`  :raw-html:`<br />` Fx ``embedApi.signIn(idToken, 'kort1')``"
+   "embedApi.signOut(<string> *frame*)", "Logger brugeren ud af Vidi. Brugeren logges ikke ud hos udbyderen."
+
+Kald ``signIn`` når Vidi er klar. Resultatet og et udløbet login meldes tilbage med callbacks:
+
+.. code-block:: JavaScript
+
+    embedApi.vidiReady["kort1"] = () => {
+        embedApi.signIn(idToken, "kort1")
+    }
+    embedApi.signedIn["kort1"] = (result) => {
+        if (result.success) {
+            console.log("Logget ind som", result.user.userName)
+        } else {
+            // Fx 400 "invalid_grant": GC2 godtager ikke tokenet
+            console.log("Kunne ikke logge ind", result.status, result.error, result.message)
+        }
+    }
+    embedApi.signInExpired["kort1"] = () => {
+        // GC2-tokenet er udløbet og kan ikke fornys (ca. et døgn efter login). Log ind igen med et nyt token
+        embedApi.signIn(nytIdToken, "kort1")
+    }
+
+Forudsætninger:
+
+* GC2 skal være sat op med udbyderen, og tokenet skal være udstedt til en klient, GC2 stoler på (``trustedClientIds`` i GC2's ``openIdConfig``). Ellers afvises tokenet.
+* Brugeren logges ind i den database, kortet viser. Lykkes det ikke, forbliver kortet som det var, dvs. uden login.
+* Tokenet sendes kun til den Vidi, iframen er oprettet med. I Vidi kan det begrænses, hvilke hjemmesider der må logge en bruger ind, med ``extensionConfig.session.signInOrigins``, fx ``["https://portal.example.com"]``. Uden indstillingen må alle, da tokenet under alle omstændigheder kontrolleres af GC2.
+* Ligger hjemmesiden og Vidi på hvert sit domæne (fx ``portal.dk`` og ``kort.dk``), blokerer browsere typisk Vidis cookie i iframen. Så vises lag, der kræver login og tegnes som almindelige billedfliser, ikke. Læg Vidi på et underdomæne af samme domæne som hjemmesiden (fx ``kort.portal.dk``) for at undgå det.
+
 .. [#readyOrder] Et projekts aktive lag loades først efter Vidi har meldt loaded og klar.

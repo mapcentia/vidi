@@ -153,6 +153,57 @@ window.embedApi = {
     symbolIsChanged: {},
 
     /**
+     * Holds callback functions for when a sign in with signIn() has been tried. The function gets
+     * {success, user} or {success, status, error, message}.
+     */
+    signedIn: {},
+
+    /**
+     * Holds callback functions for when the sign in of the user has expired and could not be renewed.
+     * Call signIn() with a new token to sign the user in again.
+     */
+    signInExpired: {},
+
+    /**
+     * Signs the user in with a token of the external OpenID provider (like Keycloak) that GC2 has set up,
+     * where the user is signed in already. Vidi trades it for a token of GC2. Call it when Vidi is ready.
+     *
+     * @param token string The ID token or access token (JWT) of the provider
+     * @param frame string The name of the iframe targed
+     * @param options object {tokenType: "id_token" (default) or "access_token", superuser: boolean}
+     */
+    signIn: function (token, frame, options) {
+        var win = window.frames[frame];
+        options = options || {};
+        try {
+            // The token is only sent to the Vidi the iframe was made for, also if it shows something else now
+            var origin = new URL(document.querySelector('iframe[name="' + frame + '"]').src).origin;
+            win.postMessage({
+                token: token,
+                tokenType: options.tokenType,
+                superuser: options.superuser === true,
+                method: "signIn"
+            }, origin);
+        } catch (e) {
+            this._noFrame(frame);
+        }
+    },
+
+    /**
+     * Signs the user out of Vidi. The user is not signed out at the provider.
+     *
+     * @param frame string The name of the iframe targed
+     */
+    signOut: function (frame) {
+        var win = window.frames[frame];
+        try {
+            win.postMessage({method: "signOut"}, "*");
+        } catch (e) {
+            this._noFrame(frame);
+        }
+    },
+
+    /**
      * Switch on raster layer
      *
      * @param layerId string Id of layer in the form schema.relation
@@ -237,6 +288,16 @@ window.addEventListener("message", (event) => {
         }
     } catch (e) {
         console.log("No callback function for vidiCallback");
+    }
+    try {
+        if (event.data.type === "signInCallback" && event.data.method && window.embedApi.signedIn[event.data.method]) {
+            window.embedApi.signedIn[event.data.method](event.data);
+        }
+        if (event.data.type === "signInExpired" && event.data.method && window.embedApi.signInExpired[event.data.method]) {
+            window.embedApi.signInExpired[event.data.method]();
+        }
+    } catch (e) {
+        console.log("Error in callback function for the sign in");
     }
     try {
         if (event.data.type === "symbolIsChanged") {

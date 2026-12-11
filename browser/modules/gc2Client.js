@@ -28,6 +28,13 @@ const OPTIONS_KEY = `gc2_options`;
 // (extensions/session), which runs at intervals, so the time must be longer than the interval: the proxy of
 // map images has the token in a cookie and can't renew it.
 const EXPIRY_SKEW = 120;
+// The client of GC2 that Vidi signs in as, here and on the sign in page (public/openid.html)
+const CLIENT_ID = `gc2-cli`;
+const TOKEN_EXCHANGE_GRANT = `urn:ietf:params:oauth:grant-type:token-exchange`;
+const TOKEN_TYPES = {
+    id_token: `urn:ietf:params:oauth:token-type:id_token`,
+    access_token: `urn:ietf:params:oauth:token-type:access_token`
+};
 
 let anonymousClient = null;
 let authenticatedClient = null;
@@ -267,6 +274,61 @@ const _self = {
     },
 
     clearTokens,
+
+    /**
+     * Trades a token of the external OpenID provider GC2 has set up (like Keycloak) for tokens of GC2, and
+     * keeps them as the sign in page does. It's for a Vidi that is opened by a page where the user is
+     * signed in at the provider already. The v4 API takes no tokens of a provider, so the token is only
+     * used here. GC2 only takes a token that is issued to a client it trusts.
+     *
+     * The promise is rejected with an error that has "status" and "code" when GC2 refuses: a GC2 without
+     * the grant or without a provider answers 400 or 401.
+     *
+     * @param {String}  subjectToken        The ID token or access token (JWT) of the provider
+     * @param {Object}  [options]
+     * @param {String}  [options.tokenType] "id_token" (default) or "access_token"
+     * @param {String}  [options.database]  The database to sign in to. Default is the one Vidi shows
+     * @param {Boolean} [options.superuser] Sign in as the owner of the database, if the claims allow it
+     *
+     * @returns {Promise<Object>} The user, as getUser() gives it
+     */
+    exchangeToken: (subjectToken, options = {}) => {
+        const fail = (message, status, code) => Object.assign(new Error(message), {status, code});
+        if (typeof subjectToken !== `string` || subjectToken === ``) {
+            return Promise.reject(fail(`No token to trade`, 400, `invalid_request`));
+        }
+        const body = {
+            grant_type: TOKEN_EXCHANGE_GRANT,
+            subject_token: subjectToken,
+            subject_token_type: TOKEN_TYPES[options.tokenType] || TOKEN_TYPES.id_token,
+            client_id: CLIENT_ID,
+            superuser: options.superuser === true
+        };
+        const database = options.database || urlparser.db;
+        if (database) {
+            body.database = database;
+        }
+        return fetch(`${getHost()}/api/v4/oauth`, {
+            method: `POST`,
+            headers: {'Content-Type': `application/json`},
+            body: JSON.stringify(body)
+        }).then(response => response.json().catch(() => ({})).then(data => {
+            if (!response.ok || typeof data.access_token !== `string`) {
+                throw fail(data.error_description || data.message || `GC2 did not take the token`, response.status, data.error || data.errorCode || null);
+            }
+            const tokens = {accessToken: data.access_token, refreshToken: data.refresh_token};
+            localStorage.setItem(TOKENS_KEY, JSON.stringify(tokens));
+            // What a renewal of the token needs to know, which the sign in page otherwise leaves
+            localStorage.setItem(OPTIONS_KEY, JSON.stringify({
+                ...readJson(OPTIONS_KEY),
+                host: getHost(),
+                clientId: CLIENT_ID,
+                redirectUri: window.location.origin + `/openid.html`
+            }));
+            expired = false;
+            return syncTokenCookie(data.access_token).then(() => _self.getUser());
+        }));
+    },
 
     /**
      * Tells if the token has turned out to be expired since the page was opened. It can happen before

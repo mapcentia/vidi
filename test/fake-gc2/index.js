@@ -53,6 +53,8 @@ const timestamp = () => new Date().toISOString().replace(`T`, ` `).replace(/\.\d
 const create = () => {
     const keyValues = new Map();
     const GUEST_TOKEN = `fake-guest-token`;
+    // The one token of an external OpenID provider the fake trades for its own tokens
+    const PROVIDER_TOKEN = `fake-provider-token`;
     const GUEST_USER = `guest`;
     const userTokens = new Set();
     const refreshTokens = new Set();
@@ -292,6 +294,16 @@ const create = () => {
             // An access token is renewed with a refresh token the fake has given out
             if (credentials.grant_type === `refresh_token` && refreshTokens.has(credentials.refresh_token)) {
                 return send(200, {access_token: issue(`token`, 3600), token_type: `bearer`, expires_in: 3600, scope: ``});
+            }
+            // A token of an external OpenID provider is traded for tokens. The fake has one provider token.
+            if (credentials.grant_type === `urn:ietf:params:oauth:grant-type:token-exchange`) {
+                if (credentials.subject_token !== PROVIDER_TOKEN || !credentials.client_id || !credentials.subject_token_type) {
+                    return send(400, {error: `invalid_grant`, error_description: `The token could not be validated`});
+                }
+                return send(201, {
+                    access_token: issue(`token`, 3600), refresh_token: issue(`refresh`, 86400), token_type: `bearer`, expires_in: 3600, scope: ``,
+                    issued_token_type: `urn:ietf:params:oauth:token-type:access_token`
+                });
             }
             if (credentials.grant_type !== `password` || credentials.username !== USER.name || credentials.password !== USER.password) {
                 return send(401, {success: false, message: `Could not authenticate the user. Check username and password`, code: 401});

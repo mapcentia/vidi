@@ -50,7 +50,6 @@ changes in GC2 it depends on are deployed.
 | Results kept on the server (`store`) | `gc2Client.fetchSql()`, proxy `/api/sql` | v2 `sql`, as nobody | Run the statement with the SDK on the server, with the token of the user |
 | The older search module `danish` | `browser/modules/search/danish.js`, proxies `/api/elasticsearch` and `/api/sql` | v2 `elasticsearch` | The new module `danishSearch` lacks ESR/SFE and the "advanced" results in the draw module. Then `danish` and the proxy can go |
 | Older state snapshots without an owner, and snapshots of browsers in a database without a default user | `controllers/gc2/stateSnapshots.js` | v2 `keyvalue` | Decided to wait: move the owner of the old ones into v4, and decide if a missing default user is an error |
-| A Vidi opened with a token of an external OpenID provider (a portal) | - | - | The sign in itself goes through GC2 and is done. Left: trade the token of the provider for a GC2 token (token exchange), see "Sign in with an external OpenID provider" |
 | Leftovers of v2 addresses | `browser/modules/geocloud.js`, `browser/modules/configSwitcher/components/ConfigSwitcher.js`, rules for `/api/feature` in the service worker | - | Clean-up |
 
 ### Extensions outside the core
@@ -71,7 +70,8 @@ no server behind it: `isAuthenticated()`, `getUserName()` and `getProperties()` 
 ### Not tried out
 
 - The sign in at Keycloak and the sign out from Vidi. Only that the sign in page reaches GC2, which shows
-  "Continue with Keycloak", is seen.
+  "Continue with Keycloak", is seen. The same goes for the token exchange of an embedded Vidi: a real
+  token of Keycloak has not been traded.
 - Conflict search and symbols from the interface, the print of a conflict search, and symbols written to
   `settings.symbols` with a sub-user.
 - Print against a real GC2 with several pages, PNG print as a signed in user, and the print of a snapshot
@@ -566,7 +566,35 @@ Done in Vidi: the database picking and the calls to `/api/v2/session/nonce` and
 the sign in page goes to `/auth` of a GC2 with Keycloak set up, which shows "Continue with Keycloak".
 The sign in at Keycloak itself and the sign out are not tried from Vidi.
 
-Left in Vidi: the trade of a token for the portal case.
+**A Vidi opened by a page where the user is signed in already** (a portal) is signed in with the token
+exchange (2026-12-11):
+
+- The page hands Vidi a token of the provider with the embed API (`public/js/embed.js`):
+  `embedApi.signIn(token, frame, {tokenType, superuser})`, which posts `{method: "signIn", token, …}` to
+  the frame, with the origin of Vidi as the receiver. `embedApi.signOut(frame)` signs out of Vidi only:
+  such a user has no session at GC2, and the page signs out at the provider.
+- The session extension takes the message only from the page around Vidi (`window.parent` or
+  `window.opener`), and only from the origins in `extensionConfig.session.signInOrigins` when it's set.
+- `gc2Client.exchangeToken()` posts the grant to `/api/v4/oauth` with the client `gc2-cli` and the
+  database Vidi shows, keeps the tokens as the sign in page does, and hands the access token to the Vidi
+  server. From there on everything is as after a sign in: renewal, expiry, layers that need a login.
+- The page is told with `{type: "signInCallback", success, user}` or `{…, success: false, status, error,
+  message}` (callbacks `embedApi.signedIn[frame]`), and with `{type: "signInExpired"}` when the tokens of
+  GC2 can't be renewed any more (`embedApi.signInExpired[frame]`), so it can send a new token. No tokens
+  are sent back. A sign in that fails leaves the user as before, so a GC2 without the grant or without
+  a provider (400 or 401) gives an anonymous Vidi.
+- Not done: a token in the URL (it would end in logs and the history), and a way for a page that opens
+  Vidi in a new window to hand over the token other than posting the same message to that window.
+- The cookie for the proxy of map images is `SameSite=Lax`, so it's not kept when Vidi is embedded in a
+  page on another site. Layers that need a login and are drawn by Leaflet are then not shown; layers
+  drawn by MapLibre and everything fetched by the browser itself work. A Vidi on the same site as the
+  page (a subdomain) has no such limit. Not changed, as the cookie also tells the server who the user is
+  when snapshots and symbols are written.
+
+Checked with the fake GC2 (`test/puppeteer/signInEmbedded.test.js`): a sign in, a token GC2 refuses, a
+message from somebody else than the page around Vidi, and a sign out. Against a real GC2 only the refusal
+is seen (400 `unsupported_grant_type` from a GC2 without a provider); a real token of Keycloak has not
+been traded from Vidi.
 
 ## Clean-up
 
