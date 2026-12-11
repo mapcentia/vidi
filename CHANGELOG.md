@@ -13,8 +13,9 @@ and this project adheres to [CalVer](https://calver.org/).
   the proxies `/api/baselayer`, `/api/meta` and `/api/setting`. The other calls still go through the
   proxies.
   - The browser has to be able to reach GC2. Vidi tells it the address with the new route
-    `/api/gc2/host`. Set the new option `gc2.publicHost` in `config/config.js` when browsers reach GC2 at
-    another address than the server does (`gc2.host`).
+    `/api/gc2/host`. When browsers reach GC2 at another address than the server does (`gc2.host`), Vidi
+    uses the address GC2 tells about itself (`host` of `/api/v4/options`). Set the new option
+    `gc2.publicHost` in `config/config.js` when GC2 doesn't tell it, or to use another address.
   - The token from the sign in is kept in the browser and used for meta data, so a signed in user gets
     the layers that need a login. It's renewed when it expires, and the user is signed out with a
     message when it can't be. The session on the server is still started, for the proxies. Sign in
