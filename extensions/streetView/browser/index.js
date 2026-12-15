@@ -406,7 +406,7 @@ module.exports = {
                     break;
 
                 case "skraafoto":
-                    url = `https://skraafoto.dataforsyningen.dk/?center=${pUtm.x},${pUtm.y}&orientation=north&key=sVKhCEcNrTDiqbrKTrBqdTccmOfbEKBsqfCaLntGDpbkiKhOxbrjyjdVbWhBfVHe`;
+                    url = `https://skraafoto.dataforsyningen.dk/?center=${pUtm.x},${pUtm.y}&orientation=north&`;
                     break;
                 case "maps":
                     url = `https://www.google.dk/maps/@${p.y},${p.x},17z`;

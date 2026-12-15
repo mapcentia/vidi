@@ -178,13 +178,14 @@ module.exports = {
             $(this).on('change', function (e) {
                 let prefix = '';
                 let isChecked = $(e.target).prop(`checked`);
-                let subGroupName = $(this).data(`gc2-subgroup-name`);
-                let subGroupLevel = $(this).data(`gc2-subgroup-level`);
+                // The whole path from the top is compared, because sub-groups in different branches can have the same name
+                let subGroupPath = $(this).parents(`[data-gc2-subgroup-id]`).map((i, el) => $(el).attr(`data-gc2-subgroup-id`)).get().reverse();
                 let layerGroup = $(this).closest('.card-body').data('gc2-group-id');
                 const switched = [];
                 meta.getMetaData(layerTree.getTreeFilter()).data.forEach(e => {
                     let parsedMeta = layerTree.parseLayerMeta(e);
-                    if (parsedMeta?.vidi_sub_group?.split("|")[subGroupLevel] === subGroupName && e.layergroup === layerGroup) {
+                    let layerPath = typeof parsedMeta?.vidi_sub_group === 'string' ? parsedMeta.vidi_sub_group.split("|").map(item => item.trim()) : [];
+                    if (e.layergroup === layerGroup && subGroupPath.length > 0 && subGroupPath.every((name, i) => layerPath[i] === name)) {
                         prefix = parsedMeta?.default_layer_type && parsedMeta.default_layer_type !== 't' ? parsedMeta.default_layer_type + ':' : '';
                         switched.push(Promise.resolve(switchLayer.init(prefix + e.f_table_schema + "." + e.f_table_name, isChecked, true)).catch(() => {
                         }));

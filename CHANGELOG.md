@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [CalVer](https://calver.org/).
 
+## [2026.12.1] - 2026-15-12
+### Fixed
+- The check box of a subgroup in the layer tree also switched the layers of other subgroups with the
+  same name on the same level, e.g. `Sub-test1|a` and `Sub-test2|a`. Now the whole path of the
+  subgroup is compared, so only its own layers are switched.
+
 ## [2026.12.0] - 2026-15-12
 ### Changed
 - Vector tile (MVT) and WebGL layers are drawn by MapLibre GL JS instead of the Leaflet plugins
