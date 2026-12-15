@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [CalVer](https://calver.org/).
 
-## [UNRELEASED] - 2026-26-11
+## [2026.12.0] - 2026-15-12
 ### Changed
 - Vector tile (MVT) and WebGL layers are drawn by MapLibre GL JS instead of the Leaflet plugins
   `Leaflet.VectorGrid` and `Leaflet.glify`, which are removed from the build. All MapLibre layers,
@@ -15,14 +15,6 @@ and this project adheres to [CalVer](https://calver.org/).
   layer tree, with an `MVT` base layer the canvas lies just above the raster base layers, and
   without one it takes the place of the top most MapLibre overlay. Base layers shown in the
   side-by-side/overlay mode still get a canvas of their own, as they are clipped and faded one by one.
-- Feature info on click works for vector tile (MVT) layers. They are queried on the server like
-  raster tile layers, so the info templates, field configuration and editing are the same.
-- `crossMultiSelect` works across all four layer types. A click on a vector or WebGL feature, or
-  in the map with feature info on, gives one pop-up with the features of the vector, WebGL, raster
-  tile and vector tile layers at the point.
-- Features of WebGL layers can be edited and deleted from the pop-up. A selected feature gets a
-  Leaflet layer of its own, which highlights it and is handed over to the editor.
-  of the style are swapped inside the shared map, so overlays and their data stay in place.
 - MapLibre GL JS is upgraded from 5.24 to 6.19. Version 6 ships as ES modules only, so the build now
   bundles it into `libs.min.js` as the global `maplibregl` and copies its worker to
   `public/js/build/maplibre-gl-worker.mjs`, which must be served next to `libs.min.js`.
@@ -47,8 +39,7 @@ and this project adheres to [CalVer](https://calver.org/).
   for just these layers first, which is much faster than for whole schemata.
 - WebGL layers are drawn progressively while their features arrive. The features are handed over to
   MapLibre every 100 ms instead of 5000 at a time, so layers with fewer features no longer show up all at
-  once at the end. The proxy for SQL tells the compression to send what it has of an NDJSON response:
-  brotli, which browsers ask for, held the first data back for 0.3-0.4 seconds.
+  once at the end.
 
 ### Added
 - The API and puppeteer tests start a fake GC2 (`test/fake-gc2`) and a Vidi that uses it, so `npm test` no
