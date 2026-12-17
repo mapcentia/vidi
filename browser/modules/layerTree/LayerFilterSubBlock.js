@@ -215,11 +215,8 @@ class VectorLayerFilterSubBlock extends React.Component {
         }
         for (let key in this.state.layer.fields) {
             let field = this.state.layer.fields[key];
-            if ((fieldconf === null || fieldconf[key] === undefined) || (typeof fieldconf[key]["filter"] !== "undefined" && fieldconf[key]["filter"] !== true)) {
-                let alias = null;
-                if (fieldconf && typeof fieldconf[key] === "object" && typeof fieldconf[key]["alias"] !== "undefined") {
-                    alias = fieldconf[key]["alias"];
-                }
+            if (field.filter === false) {
+                let alias = field.alias;
                 if (ALLOWED_TYPES_IN_FILTER.indexOf(field.type) !== -1) {
                     columnOptions.push(
                         <option key={`field_` + layerKey + `_` + columnIndex} value={key}>{alias || key}</option>);
