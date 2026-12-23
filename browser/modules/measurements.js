@@ -53,7 +53,7 @@ module.exports = {
 
     init: () => {
         backboneEvents.get().on(`reset:all reset:${MODULE_NAME} off:all`, () => {
-            _self.toggleMeasurements(false, false);
+            _self.resetState();
         });
         backboneEvents.get().on(`on:${MODULE_NAME}`, () => {
             _self.toggleMeasurements();
@@ -235,6 +235,16 @@ module.exports = {
 
             drawControl = false;
         }
+    },
+
+    resetState: () => {
+        return new Promise((resolve) => {
+            _self.toggleMeasurements(false, false);
+            setTimeout(() => {
+                backboneEvents.get().trigger(`${MODULE_NAME}:update`);
+            }, 0);
+            resolve();
+        });
     },
 
     /**
